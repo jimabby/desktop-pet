@@ -1,5 +1,13 @@
 'use strict';
 
+// Only localize the pet's own words. Names, incoming assistant messages and
+// custom link labels are user content, even when they match a built-in phrase.
+const petLanguage = typeof location !== 'undefined' && typeof URLSearchParams !== 'undefined'
+  ? new URLSearchParams(location.search).get('lang') : null;
+const petZh = /^zh(?:[-_]|$)/i.test(petLanguage || (typeof navigator !== 'undefined' ? navigator.language : 'en'));
+document.documentElement.lang = petZh ? 'zh-CN' : 'en';
+if (petZh) document.querySelector('.zzz').textContent = '呼噜…';
+
 const pet = document.getElementById('pet');
 const zone = document.getElementById('pet-zone');
 const bubble = document.getElementById('bubble');
@@ -48,7 +56,7 @@ let confirmNudgeTimer = null;
 // newest is the one on screen (confirmInfo).
 const pendingConfirms = new Map(); // key -> { text, link, linkText }
 const confirmInfo = { key: '', text: '', link: '', linkText: '' };
-// Busy assistants, keyed the same way: { key, source, mood, timer, startedAt, ctx }.
+// Busy assistants, keyed the same way: { key, source, displayName, mood, timer, startedAt, ctx }.
 const activeAis = new Map();
 let muted = false;
 // Do-not-disturb, computed in main from the configured window and pushed here
@@ -63,9 +71,10 @@ const BUSY_MOODS = new Set(['thinking', 'working', 'stressed']);
 // "2m 13s" / "47s" — a compact human duration for the "done in …" note.
 function formatDuration(ms) {
   const s = Math.round(ms / 1000);
-  if (s < 60) return `${s}s`;
+  if (s < 60) return petZh ? `${s}秒` : `${s}s`;
   const m = Math.floor(s / 60);
   const rem = s % 60;
+  if (petZh) return rem ? `${m}分${rem}秒` : `${m}分钟`;
   return rem ? `${m}m ${rem}s` : `${m}m`;
 }
 
@@ -119,11 +128,12 @@ function updateActivityBar() {
   }
 
   let text = '';
-  if (todayTasks > 0) text = `✓ ${todayTasks} today`;
+  if (todayTasks > 0) text = petZh ? `✓ 今天 ${todayTasks} 项` : `✓ ${todayTasks} today`;
   // Errors matter even on a day with no completed tasks yet.
   if (todayErrors > 0) text += (text ? '  ' : '') + `⚠ ${todayErrors}`;
   if (weekTasks > todayTasks) {
-    text += text ? `  ·  ${weekTasks} this week` : `${weekTasks} this week`;
+    const weeklyLabel = petZh ? `近 7 天 ${weekTasks} 项` : `${weekTasks} in 7 days`;
+    text += (text ? '  ·  ' : '') + weeklyLabel;
   }
   dailyCount.textContent = text;
   dailyBar.classList.remove('hidden');
@@ -170,7 +180,9 @@ function updateCtxRing() {
   ctxBar.classList.remove('hidden');
 
   // Always show the token label so you can see the session size at a glance
-  ctxBarLabel.textContent = `${Math.round(lastCtx / 1000)}k`;
+  ctxBarLabel.textContent = petZh
+    ? (lastCtx < 10000 ? String(lastCtx) : `${Math.round(lastCtx / 1000) / 10}万`)
+    : (lastCtx < 1000 ? String(lastCtx) : `${Math.round(lastCtx / 1000)}k`);
   ctxBarLabel.style.setProperty('--label-color', color);
   ctxBarLabel.classList.remove('hidden');
 }
@@ -224,7 +236,11 @@ function applySprite(sprite, verified = false) {
     if (sprite?.url && typeof Image !== 'undefined') {
       const image = new Image();
       image.onload = () => { if (generation === spriteGeneration) applySprite(sprite, true); };
-      image.onerror = () => { if (generation === spriteGeneration) { applySprite(null, true); say('Sprite unavailable — showing drawn pet', 5000); } };
+      image.onerror = () => {
+        if (generation !== spriteGeneration) return;
+        applySprite(null, true);
+        say(petZh ? '自定义形象加载失败，先用默认形象吧' : 'Sprite unavailable — showing drawn pet', 5000);
+      };
       image.src = sprite.url; return;
     }
   }
@@ -431,7 +447,7 @@ function say(text, ms = 4000, link = '', linkText = '') {
 
   // Optional clickable link (e.g. "jump back to the editor to confirm").
   if (pendingLink) {
-    bubbleLink.textContent = linkText || 'Open →';
+    bubbleLink.textContent = linkText || (petZh ? '打开 →' : 'Open →');
     bubbleLink.classList.remove('hidden');
   } else {
     bubbleLink.textContent = '';
@@ -466,7 +482,8 @@ function attention() {
 // The bubble text for the confirm on screen, noting any others still waiting.
 function confirmBubbleText() {
   const more = pendingConfirms.size - 1;
-  return confirmInfo.text + (more > 0 ? ` (+${more} more waiting)` : '');
+  if (more <= 0) return confirmInfo.text;
+  return confirmInfo.text + (petZh ? `（另有 ${more} 项待确认）` : ` (+${more} more waiting)`);
 }
 
 function sayConfirm(ms = 60000) {
@@ -562,11 +579,10 @@ function answeredConfirm(key) {
     setTimeout(() => {
       if (confirmPending) sayConfirm();
     }, 1500);
-    say('on my way! 🚀', 1500);
-    return;
+  } else {
+    stopConfirmNudge({ restore: true });
   }
-  stopConfirmNudge({ restore: true });
-  say('on my way! 🚀', 1500);
+  say(petZh ? '收到啦！🚀' : 'on my way! 🚀', 1500);
 }
 
 window.petAPI.onConfirmAck((key) => {
@@ -589,23 +605,38 @@ function normalizeSource(source) {
   return (source || 'ai').toLowerCase().trim() || 'ai';
 }
 
-function sourceName(source) {
+function sourceName(source, original) {
+  if (source === 'ai') return 'AI';
   if (source === 'chatgpt') return 'ChatGPT';
   if (source === 'deepseek') return 'DeepSeek';
+  if (!KNOWN_SOURCES.includes(source)) return original?.trim() || source;
   return source.charAt(0).toUpperCase() + source.slice(1);
 }
 
-// Busy sessions per assistant, e.g. { claude: 2, chatgpt: 1 }.
+// Group by normalized key without changing a custom assistant's visible name.
 function activeSourceCounts() {
   const counts = new Map();
-  activeAis.forEach((a) => counts.set(a.source, (counts.get(a.source) || 0) + 1));
+  activeAis.forEach(({ source, displayName }) => {
+    const count = (counts.get(source)?.count || 0) + 1;
+    counts.set(source, { displayName, count });
+  });
   return counts;
 }
 
 function summarizeActiveAis() {
   const counts = activeSourceCounts();
-  const sources = [...counts].map(([s, n]) => (n > 1 ? `${sourceName(s)} ×${n}` : sourceName(s)));
+  const sources = [...counts.values()].map(({ displayName, count }) =>
+    count > 1 ? `${displayName} ×${count}` : displayName);
   if (sources.length === 0) return '';
+  if (petZh) {
+    if (sources.length > 1) return `${sources.slice(0, 3).join('、')} 正在协作…`;
+    if (activeAis.size > 1) return `${sources[0]} 正忙着呢…`;
+    const status = {
+      idle: '空闲中', sleeping: '休息中', happy: '完成啦！', thinking: '思考中…',
+      working: '工作中…', stressed: '有点忙…', error: '遇到了问题'
+    };
+    return `${sources[0]} ${status[currentMood]}`;
+  }
   if (sources.length === 1) {
     return activeAis.size === 1 ? `${sources[0]} is ${currentMood}...` : `${sources[0]} are busy...`;
   }
@@ -622,12 +653,13 @@ function renderBadges() {
   }
 
   aiBadges.classList.remove('hidden');
-  [...activeSourceCounts()].slice(0, 4).forEach(([source, n]) => {
+  [...activeSourceCounts()].slice(0, 4).forEach(([source, { displayName, count }]) => {
     const badge = document.createElement('span');
     badge.className = `ai-badge source-${source}`;
-    const label = SOURCE_LABELS[source] || sourceName(source).slice(0, 3);
-    badge.textContent = n > 1 ? `${label}×${n}` : label;
-    badge.title = n > 1 ? `${sourceName(source)} — ${n} sessions` : sourceName(source);
+    const label = Object.hasOwn(SOURCE_LABELS, source) ? SOURCE_LABELS[source] : displayName.slice(0, 3);
+    badge.textContent = count > 1 ? `${label}×${count}` : label;
+    badge.title = displayName;
+    if (count > 1) badge.title += petZh ? ` · ${count} 个会话` : ` — ${count} sessions`;
     aiBadges.appendChild(badge);
   });
 }
@@ -680,7 +712,8 @@ window.petAPI.onAiState((state) => {
   const source = normalizeSource(state.source);
   const escapeKey = v => String(v || '').replace(/%/g, '%25').replace(/\|/g, '%7C');
   const key = state.key || `${escapeKey(source)}|${escapeKey(state.session)}`;
-  const prefix = state.source ? `${sourceName(source)}: ` : '';
+  const displayName = sourceName(source, state.source);
+  const prefix = state.source ? displayName + (petZh ? ' · ' : ': ') : '';
   const goingIdle = state.mood === 'idle';
   const isConfirm = state.event ? state.event === 'confirm' : !!(state.attention || state.link);
   // Set when a session finishes a timed task, e.g. " · 2m 13s"; appended to the
@@ -732,7 +765,7 @@ window.petAPI.onAiState((state) => {
     }
 
     const ctx = Number.isFinite(state.ctx) && state.ctx > 0 ? state.ctx : previous ? previous.ctx : 0;
-    const active = { key, source, mood, timer: null, startedAt, ctx };
+    const active = { key, source, displayName, mood, timer: null, startedAt, ctx };
     if (state.ttl && state.ttl > 0) {
       active.timer = setTimeout(() => removeActiveAi(key), state.ttl);
     }
@@ -759,7 +792,7 @@ window.petAPI.onAiState((state) => {
     pendingConfirms.delete(key);
     pendingConfirms.set(key, {
       source,
-      text: prefix + (state.text || 'needs you to confirm'),
+      text: prefix + (state.text || (petZh ? '等你确认' : 'needs you to confirm')),
       link: state.link || '',
       linkText: state.linkText || ''
     });
@@ -823,8 +856,16 @@ function showFocusPhones(show) {
   if (focusPhonesEl) focusPhonesEl.classList.toggle('active', show);
 }
 
+function focusRecap(recap) {
+  if (!recap) return '';
+  const duration = formatDuration(recap.activeMs);
+  return petZh
+    ? `本次专注完成 ${recap.tasks} 项 · 活跃 ${duration} · 待确认 ${recap.pending} 项`
+    : `focus recap: ${recap.tasks} done · ${duration} active · ${recap.pending} waiting`;
+}
+
 window.petAPI.onFocus((f) => {
-  const recapText = f?.recap ? `focus recap: ${f.recap.tasks} done · ${formatDuration(f.recap.activeMs)} active · ${f.recap.pending} waiting` : '';
+  const recapText = focusRecap(f?.recap);
   cancelReaction();
   focusPhase = f && f.phase ? f.phase : null;
   lastInteraction = Date.now();
@@ -840,7 +881,7 @@ window.petAPI.onFocus((f) => {
     showFocusPhones(true);
     setSource('');
     setMood('happy', { silent: true });
-    say(`focus time! ${f.minutes || 25}m 💪`, 3000);
+    say(petZh ? `一起专注 ${f.minutes || 25} 分钟吧 💪` : `focus time! ${f.minutes || 25}m 💪`, 3000);
     burst('note', 3);
     startFocusNotes();
     clearTimeout(happyResetTimer);
@@ -853,12 +894,12 @@ window.petAPI.onFocus((f) => {
     showFocusPhones(false);
     pet.classList.remove('focusing');
     setMood('sleeping');
-    say(recapText || `break — back in ${f.minutes || 5}m 😴`, recapText ? 8000 : 4000);
+    say(recapText || (petZh ? `休息 ${f.minutes || 5} 分钟吧 😴` : `break — back in ${f.minutes || 5}m 😴`), recapText ? 8000 : 4000);
   } else {
     stopFocusNotes();
     showFocusPhones(false);
     pet.classList.remove('focusing');
-    say(recapText || 'focus done — nice work! 🎉', recapText ? 8000 : 3000);
+    say(recapText || (petZh ? '专注结束，辛苦啦！🎉' : 'focus done — nice work! 🎉'), recapText ? 8000 : 3000);
     if (activeAis.size) renderFromActiveAis();
     else setMood('idle');
   }
@@ -867,17 +908,13 @@ window.petAPI.onFocus((f) => {
 // ---------------------------------------------------------------------------
 // Click / poke reaction
 // ---------------------------------------------------------------------------
-const POKE_LINES = [
-  'hi!',
-  'hehe~',
-  "let's go!",
-  '*happy sigh*',
-  'boop!',
-  'i missed you',
-  '^_^'
-];
+const POKE_LINES = petZh
+  ? ['嗨！', '嘿嘿～', '出发喽！', '好舒服呀～', '啵！', '想你啦', '^_^']
+  : ['hi!', 'hehe~', "let's go!", '*happy sigh*', 'boop!', 'I missed you', '^_^'];
 // Said when you keep petting — the pet warms up the more you poke it.
-const LOVE_LINES = ['hehe that tickles!', 'more more~', "you're the best!", 'I love you! 💕', '*happy sigh*'];
+const LOVE_LINES = petZh
+  ? ['哈哈，好痒！', '再摸摸嘛～', '你最好啦！', '喜欢你！💕', '呼，好舒服～']
+  : ['hehe that tickles!', 'more more~', "you're the best!", 'I love you! 💕', '*happy sigh*'];
 
 // Track how fast you're poking so repeated pets escalate into a heart shower.
 let pokeStreak = 0;
@@ -899,7 +936,7 @@ function react() {
     answeredConfirm(confirmInfo.key);
     if (pendingConfirms.size) return;
     stopConfirmNudge({ restore: true });
-    if (link) say(confirmInfo.text || 'still waiting on you', 15000, link, confirmInfo.linkText);
+    if (link) say(confirmInfo.text || (petZh ? '还在等你确认' : 'still waiting on you'), 15000, link, confirmInfo.linkText);
     return;
   }
 
@@ -951,7 +988,9 @@ window.petAPI.onClick(() => react());
 // (Keyboard events only reach the pet while its window has focus — click it
 //  first. Double-click works any time the cursor is over the pet.)
 // ---------------------------------------------------------------------------
-const DBL_LINES = ['wheee!', 'spinny!', 'again again!', '★彡', 'dizzy~ 🌀'];
+const DBL_LINES = petZh
+  ? ['芜湖！', '转个圈！', '再来一次！', '★彡', '转晕啦～ 🌀']
+  : ['wheee!', 'spinny!', 'again again!', '★⋆', 'dizzy~ 🌀'];
 zone.addEventListener('dblclick', (e) => {
   e.preventDefault();
   if (confirmPending || pendingLink || pet.classList.contains('grabbed')) return;
@@ -985,7 +1024,7 @@ window.addEventListener('keydown', (e) => {
     pet.classList.add('rainbow');
     burst('sparkle', 12);
     burst('heart', 6);
-    say('🌈 WOOHOO! 🌈', 3000);
+    say(petZh ? '🌈 彩虹来啦！🌈' : '🌈 WOOHOO! 🌈', 3000);
     clearTimeout(rainbowTimer);
     rainbowTimer = setTimeout(() => pet.classList.remove('rainbow'), 8000);
   }
@@ -994,7 +1033,9 @@ window.addEventListener('keydown', (e) => {
 // ---------------------------------------------------------------------------
 // Being carried: while you drag the pet around it kicks its legs and beams.
 // ---------------------------------------------------------------------------
-const CARRY_LINES = ['wheee~', 'whooaa!', 'flying! 🛸', 'where to?', '*giggles*'];
+const CARRY_LINES = petZh
+  ? ['起飞喽～', '哇！好高！', '我会飞啦！🛸', '带我去哪儿呀？', '嘻嘻～']
+  : ['wheee~', 'whooaa!', 'flying! 🛸', 'where to?', '*giggles*'];
 window.petAPI.onGrab(() => {
   if (confirmPending) { pet.classList.add('grabbed'); return; }
   cancelReaction();
@@ -1013,7 +1054,7 @@ window.petAPI.onDrop(() => {
   // Land with a little squish + sparkle, then settle back.
   pet.classList.add('act-stretch');
   burst('sparkle', 2);
-  say('hehe~', 1400);
+  say(petZh ? '站稳啦～' : 'hehe~', 1400);
   clearTimeout(happyResetTimer);
   happyResetTimer = setTimeout(() => {
     pet.classList.remove('act-stretch');
@@ -1029,7 +1070,19 @@ window.petAPI.onDrop(() => {
 const TRICK_ACT = { dance: 'act-dance', flip: 'act-flip', wave: 'act-wave', spin: 'act-spin',
   yawn: 'act-yawn', curious: 'act-curious', shake: 'act-shake', kiss: 'act-kiss',
   sniff: 'act-sniff', paw: 'act-paw', groom: 'act-groom' };
-const TRICK_LINES = {
+const TRICK_LINES = petZh ? {
+  sniff: ['嗅嗅～', '什么味道呀？'],
+  paw: ['握个爪！', '来击掌！'],
+  groom: ['理理毛～', '这下精神啦！'],
+  yawn: ['哈欠～', '伸个大懒腰～'],
+  curious: ['那是什么呀？', '咦？👀'],
+  shake: ['抖一抖～', '蓬松起来啦！'],
+  kiss: ['啵！♥', '送你一个小心心～'],
+  dance: ['💃 跳起来！', '～ ♪ ～', '来跳舞呀！', '跟上拍子！'],
+  flip: ['嘿！', '看招！🤸', '稳稳落地！', '看见了吗？'],
+  wave: ['你好呀！', '嗨～', '看这边！👋', '挥挥爪～'],
+  spin: ['转起来！', '转个圈！', '🌀', '晕乎乎的～']
+} : {
   sniff: ['*sniff sniff*', 'something interesting?'],
   paw: ['a paw for you!', 'high five!'],
   groom: ['*tidy tidy*', 'looking my best~'],
@@ -1168,7 +1221,9 @@ function updateEyes(x, y) {
 // Hover-to-tickle: rest the cursor on the pet for a moment (without clicking)
 // and it giggles. Once per hover, and only when it isn't busy or being summoned
 // for a confirm — so it never gets in the way of real work.
-const TICKLE_LINES = ['hehe~', 'that tickles!', '*giggle*', 'eep!', '^_^', 'hihi~'];
+const TICKLE_LINES = petZh
+  ? ['嘿嘿～', '好痒呀！', '咯咯咯～', '呀！', '^_^', '嘻嘻～']
+  : ['hehe~', 'that tickles!', '*giggle*', 'eep!', '^_^', 'hihi~'];
 let tickleTimer = null;
 let tickledThisHover = false;
 
@@ -1234,7 +1289,9 @@ setTimeout(blink, 2000);
 // Little things the pet does while it's just sitting around. Each is a CSS
 // class added briefly (see .act-* in style.css), except 'chatter' which is a
 // quick speech bubble. Weighted so hops/wiggles are common, spins are rare.
-const IDLE_LINES = ['hmm~', 'la la la~', '*yawn*', 'still here!', 'boop?', '~ ♪', 'so quiet...'];
+const IDLE_LINES = petZh
+  ? ['嗯哼～', '啦啦啦～', '打个哈欠～', '我在这儿呢！', '摸摸我？', '～ ♪', '好安静呀…']
+  : ['hmm~', 'la la la~', '*yawn*', 'still here!', 'boop?', '~ ♪', 'so quiet...'];
 const ACT_CLASSES = [
   'act-hop', 'act-wiggle', 'act-spin', 'act-stretch', 'act-look',
   'act-petting', 'act-sniff', 'act-paw', 'act-groom',
@@ -1272,7 +1329,7 @@ function doIdleAction() {
   if (action === 'chatter') {
     let line = IDLE_LINES[(Math.random() * IDLE_LINES.length) | 0];
     // Now and then the pet introduces itself by its given name.
-    if (petName && Math.random() < 0.3) line = `I'm ${petName}! ^_^`;
+    if (petName && Math.random() < 0.3) line = petZh ? `我叫${petName}！^_^` : `I'm ${petName}! ^_^`;
     say(line, 1800);
     return;
   }
@@ -1323,7 +1380,9 @@ setInterval(() => {
   }
 }, 1500);
 
-pet.addEventListener('model-error', () => say('3D unavailable — showing drawn pet', 5000));
+pet.addEventListener('model-error', () => say(
+  petZh ? '立体模型加载失败，先用默认形象吧' : '3D unavailable — showing drawn pet', 5000
+));
 
 // Wake on any local interaction handled above; start idle.
 setMood('idle');

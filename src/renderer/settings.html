@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline';" />
-    <title>Pet Settings</title>
+    <title data-zh="桌宠设置">Pet Settings</title>
     <style>
       * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; }
       body {
@@ -135,13 +135,23 @@
       input { accent-color:#255940; }
       input:focus { border-color:#255940; }
       .toggle input { flex-shrink:0; }
+      .hint { overflow-wrap:anywhere; }
+      .row3[hidden] { display:none; }
+      #token { min-width:0; }
+      #regenToken { flex-shrink:0; }
+      #spriteMappings p { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:8px; margin:10px 0; }
+      #spriteMappings label { display:flex; flex-direction:column; justify-content:flex-end; gap:4px; }
+      #spriteCanvas { display:block; max-width:100%; margin:8px auto; }
+      #spriteValidation { font-size:12px; line-height:1.5; }
+      #spriteEditor button { margin:3px 0; }
       .row2 .field, .row3 .field { min-width:0; }
     </style>
     <link rel="stylesheet" href="cosmetics.css" />
     <link rel="stylesheet" href="models.css" />
   </head>
   <body>
-    <h1>Pet settings</h1>
+    <div class="hint warn" id="settingsError" role="alert" hidden></div>
+    <h1 data-zh="桌宠设置">Pet settings</h1>
 
     <div class="preview">
       <div class="blob" id="preview-blob"><div class="accessory-preview" aria-hidden="true">
@@ -150,71 +160,71 @@
         <div class="bowtie"></div><div class="flower-pin"></div><div class="cap"></div>
       </div></div>
       <div id="model-preview" class="model-preview mood-idle"><div class="model-view" data-model-view aria-hidden="true"></div></div>
-      <span id="preview-name">your companion</span>
+      <span id="preview-name" data-zh="我的小伙伴">your companion</span>
     </div>
 
     <div class="field">
-      <label for="name">Name</label>
+      <label for="name" data-zh="名字">Name</label>
       <input type="text" id="name" maxlength="24" placeholder="e.g. Mochi" />
     </div>
 
     <div class="field">
-      <label>Color</label>
+      <label data-zh="颜色">Color</label>
       <div class="swatches" id="swatches"></div>
     </div>
 
-    <h2>Appearance</h2>
+    <h2 data-zh="外观">Appearance</h2>
     <div class="field">
-      <label>Skin</label>
+      <label data-zh="伙伴">Skin</label>
       <div class="chips" id="skins"></div>
-      <div class="hint model-hint" id="model-hint">Kitten 3D / Puppy 3D: articulated Blender characters with moving ears, paws and tails.</div>
+      <div class="hint model-hint" id="model-hint" data-zh="试试立体小猫或小狗，看看它们怎么动耳朵、伸爪子、摇尾巴。">Try the 3D kitten or puppy. Watch their ears, paws and tails move.</div>
     </div>
     <div class="field">
-      <label>Cosmetic <span id="lifetime" class="hint"></span></label>
+      <label><span data-zh="装扮">Cosmetic</span> <span id="lifetime" class="hint"></span></label>
       <div class="chips" id="cosmetics"></div>
     </div>
 
-    <h2>Behavior</h2>
-    <div class="toggle"><span>Sound effects</span><input type="checkbox" id="sound" /></div>
-    <div class="toggle"><label for="lowPower">Low-power animation</label><input type="checkbox" id="lowPower" /></div>
-    <div class="toggle"><label for="lowPowerOnBattery">Use low power on battery</label><input type="checkbox" id="lowPowerOnBattery" /></div>
-    <div class="hint">Lower idle frame rate, still sleeping poses, and no spontaneous wandering.</div>
-    <div class="toggle"><span>Time-of-day tint</span><input type="checkbox" id="timeOfDay" /></div>
-    <div class="toggle"><span>Wander on its own</span><input type="checkbox" id="wander" /></div>
-    <div class="toggle"><span>Throw physics</span><input type="checkbox" id="physics" /></div>
+    <h2 data-zh="互动">Behavior</h2>
+    <div class="toggle"><label for="sound" data-zh="音效">Sound effects</label><input type="checkbox" id="sound" /></div>
+    <div class="toggle"><label for="lowPower" data-zh="省电动画">Low-power animation</label><input type="checkbox" id="lowPower" /></div>
+    <div class="toggle"><label for="lowPowerOnBattery" data-zh="使用电池时自动省电">Use low power on battery</label><input type="checkbox" id="lowPowerOnBattery" /></div>
+    <div class="hint" data-zh="降低待机帧率，睡觉时保持静止，关闭自主漫步。">Lower idle frame rate, still sleeping poses, and no spontaneous wandering.</div>
+    <div class="toggle"><label for="timeOfDay" data-zh="色调随时间变化">Time-of-day tint</label><input type="checkbox" id="timeOfDay" /></div>
+    <div class="toggle"><label for="wander" data-zh="自主漫步">Wander on its own</label><input type="checkbox" id="wander" /></div>
+    <div class="toggle"><label for="physics" data-zh="抛掷和弹跳">Throw physics</label><input type="checkbox" id="physics" /></div>
     <div class="toggle">
-      <span>Notify when hidden</span><input type="checkbox" id="notifyWhenHidden" />
+      <label for="notifyWhenHidden" data-zh="隐藏时发送通知">Notify when hidden</label><input type="checkbox" id="notifyWhenHidden" />
     </div>
-    <div class="hint">
+    <div class="hint" data-zh="桌宠隐藏时，如有操作需要确认或发生错误，将通过系统通知提醒你。">
       Send a system notification for confirms and errors while the pet is hidden —
       otherwise the moment that matters happens off-screen.
     </div>
 
-    <h2>Quiet hours</h2>
-    <div class="toggle"><span>Do not disturb</span><input type="checkbox" id="quietEnabled" /></div>
+    <h2 data-zh="免打扰时段">Quiet hours</h2>
+    <div class="toggle"><label for="quietEnabled" data-zh="免打扰">Do not disturb</label><input type="checkbox" id="quietEnabled" /></div>
     <div class="row2">
       <div class="field">
-        <label for="quietFrom">From</label>
+        <label for="quietFrom" data-zh="开始">From</label>
         <input type="time" id="quietFrom" />
       </div>
       <div class="field">
-        <label for="quietTo">To</label>
+        <label for="quietTo" data-zh="结束">To</label>
         <input type="time" id="quietTo" />
       </div>
     </div>
-    <div class="hint">
+    <div class="hint" data-zh="桌宠仍会工作并记录进度，期间不响铃、不发通知，也不会加强提醒。时段可以跨越午夜。">
       The pet keeps working and keeps counting — it just stops chiming,
       notifying, and escalating its nudges. Wraps past midnight.
     </div>
 
-    <h2>Focus (Pomodoro)</h2>
+    <h2 data-zh="番茄钟">Focus (Pomodoro)</h2>
     <div class="row2">
       <div class="field">
-        <label for="focusWork">Work (min)</label>
+        <label for="focusWork" data-zh="专注（分钟）">Work (min)</label>
         <input type="number" id="focusWork" min="1" max="180" />
       </div>
       <div class="field">
-        <label for="focusBreak">Break (min)</label>
+        <label for="focusBreak" data-zh="休息（分钟）">Break (min)</label>
         <input type="number" id="focusBreak" min="1" max="60" />
       </div>
     </div>
@@ -222,95 +232,95 @@
     <h2>Claude Code</h2>
     <div class="field">
       <div class="chips">
-        <button type="button" class="mini" id="installHooks">Install Claude Code hooks…</button>
+        <button type="button" class="mini" id="installHooks" data-zh="安装 Claude Code 钩子…">Install Claude Code hooks…</button>
       </div>
-      <div class="hint" id="hooksStatus">…</div>
+      <div class="hint" id="hooksStatus" role="status">…</div>
     </div>
 
-    <h2>Advanced</h2>
+    <h2 data-zh="高级设置">Advanced</h2>
     <div class="field">
-      <label for="hotkey">Show/hide shortcut</label>
+      <label for="hotkey" data-zh="显示或隐藏桌宠的快捷键">Show/hide shortcut</label>
       <input type="text" id="hotkey" placeholder="CommandOrControl+Alt+Shift+P" />
-      <div class="hint" id="hotkeyHint">Electron accelerator, works system-wide. Leave blank to disable.</div>
+      <div class="hint" id="hotkeyHint" data-zh="使用 Electron 快捷键格式，设置后全局生效。留空即可停用。">Electron accelerator, works system-wide. Leave blank to disable.</div>
     </div>
     <div class="field">
-      <label for="confirmHotkey">Answer-confirm shortcut</label>
+      <label for="confirmHotkey" data-zh="跳转到待确认任务的快捷键">Jump to a pending prompt</label>
       <input type="text" id="confirmHotkey" placeholder="CommandOrControl+Alt+Shift+J" />
-      <div class="hint" id="confirmHotkeyHint">
+      <div class="hint" id="confirmHotkeyHint" data-zh="跳转到编辑器或终端中最新的待确认提示，桌宠也会停止这次提醒。留空即可停用。">
         Jumps to the newest prompt waiting on you (editor or terminal) and stops
         the pet nudging about it. Leave blank to disable.
       </div>
     </div>
     <div class="field">
-      <label for="stress">Stress threshold (k tokens)</label>
+      <label for="stress" data-zh="紧张状态阈值（千词元）">Stress threshold (k tokens)</label>
       <input type="number" id="stress" min="0" max="2000" step="5" />
-      <div class="hint">Context size that flips the pet into the strained look. 0 = off.</div>
+      <div class="hint" data-zh="上下文达到这个用量时，桌宠会露出紧张的表情。设为 0 可关闭。">Context size that flips the pet into the strained look. 0 = off.</div>
     </div>
     <div class="field">
-      <label for="ctxMax">Context ring full at (k tokens)</label>
+      <label for="ctxMax" data-zh="上下文用量环上限（千词元）">Context ring full at (k tokens)</label>
       <input type="number" id="ctxMax" min="1" max="10000" step="10" />
-      <div class="hint" id="ctxMaxHint">Window size the usage ring treats as 100%.</div>
+      <div class="hint" id="ctxMaxHint" data-zh="用量达到此值时，圆环显示为 100%。">Window size the usage ring treats as 100%.</div>
     </div>
     <div class="field">
-      <label for="token">Control-server token</label>
+      <label for="token" data-zh="本地控制令牌">Control-server token</label>
       <div class="row2">
         <input type="password" id="token" placeholder="(none)" />
-        <button type="button" class="mini ghost" id="regenToken">Regenerate</button>
+        <button type="button" class="mini ghost" id="regenToken" data-zh="重新生成">Regenerate</button>
       </div>
-      <div class="hint" id="tokenHint">
+      <div class="hint" id="tokenHint" role="status" data-zh="首次运行时自动生成，内置钩子会自动读取。使用浏览器用户脚本时，请把令牌粘贴到脚本的 TOKEN 字段。令牌不能为空，以免其他网页控制桌宠。">
         Generated on first run. The bundled hook reads it automatically; paste it
         into the browser userscript's TOKEN if you use that. It can't be empty —
         that would let any web page you have open drive the pet.
       </div>
     </div>
     <div class="field">
-      <label>Connection</label>
+      <label data-zh="连接状态">Connection</label>
       <div class="hint" id="serverStatus">…</div>
     </div>
     <div class="toggle">
-      <span>Check for updates on launch</span><input type="checkbox" id="autoUpdate" />
+      <label for="autoUpdate" data-zh="启动时检查更新">Check for updates on launch</label><input type="checkbox" id="autoUpdate" />
     </div>
     <div class="hint" id="autoUpdateHint"></div>
 
-    <h2>Sprite art</h2>
+    <h2 data-zh="自定义动画">Sprite art</h2>
     <div class="field">
       <div class="chips">
-        <button type="button" class="mini" id="spritePick">Choose image…</button>
-        <button type="button" class="mini ghost" id="spriteClear">Use drawn pet</button>
+        <button type="button" class="mini" id="spritePick" data-zh="选择图片…">Choose image…</button>
+        <button type="button" class="mini ghost" id="spriteClear" data-zh="使用内置形象">Use built-in pet</button>
       </div>
-      <div class="hint" id="spriteStatus">Using the built-in drawn pet.</div>
+      <div class="hint" id="spriteStatus" role="status" data-zh="正在使用内置形象。">Using the built-in pet.</div>
     </div>
     <div class="row3" id="spriteGeom" hidden>
       <div class="field">
-        <label for="spriteCols">Columns</label>
+        <label for="spriteCols" data-zh="列数">Columns</label>
         <input type="number" id="spriteCols" min="1" max="64" />
       </div>
       <div class="field">
-        <label for="spriteRows">Rows</label>
+        <label for="spriteRows" data-zh="行数">Rows</label>
         <input type="number" id="spriteRows" min="1" max="64" />
       </div>
       <div class="field">
-        <label for="spriteFps">FPS</label>
+        <label for="spriteFps" data-zh="每秒帧数">FPS</label>
         <input type="number" id="spriteFps" min="1" max="60" />
       </div>
     </div>
     <section id="spriteEditor" hidden>
-      <label for="spriteMood">Preview mood</label>
+      <label for="spriteMood" data-zh="预览心情">Preview mood</label>
       <select id="spriteMood"></select>
       <canvas id="spriteCanvas" width="240" height="180" aria-label="Sprite animation preview"></canvas>
       <p id="spriteValidation" role="status"></p>
       <div id="spriteMappings"></div>
-      <button type="button" id="spriteApply">Apply animation mapping</button>
-      <button type="button" id="spriteReset">Discard mapping edits</button>
+      <button type="button" id="spriteApply" data-zh="保存动画">Save animations</button>
+      <button type="button" id="spriteReset" data-zh="放弃修改">Discard changes</button>
     </section>
-    <div class="hint" id="spriteHint" hidden>
+    <div class="hint" id="spriteHint" hidden data-zh="每列是一帧，每行对应一种心情。默认从上到下依次为待机、思考、工作、开心、紧张、睡眠、出错。行数不足时会重复使用最后一行。支持 PNG、GIF 和 WebP 图片，最大 4 MB。">
       Columns are animation frames; rows are moods, top to bottom:
       idle, thinking, working, happy, stressed, sleeping, error. A sheet with
       fewer rows reuses its last one. PNG/GIF/WebP, up to 4&nbsp;MB.
     </div>
 
     <div class="row">
-      <button id="done">Done</button>
+      <button id="done" data-zh="完成">Done</button>
     </div>
 
     <script src="pet3d.bundle.js"></script>

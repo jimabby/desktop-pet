@@ -9,13 +9,53 @@
 
 const $ = (id) => document.getElementById(id);
 const EVENT_ICON = { confirm: '👀', error: '⚠️', done: '✅' };
+// Shared with the companion panels. Keep protocol values, user messages and
+// assistant names intact, translating only the application's own defaults.
+const activityLocale = (() => {
+  const zh = /^zh/i.test((new URLSearchParams(location.search).get('lang') || navigator.language));
+  const t = (en, cn) => zh ? cn : en;
+  const locale = t('en-US', 'zh-CN');
+  const defaults = {
+    confirm: ['needs you to confirm', '需要你确认'],
+    done: ['finished a task', '完成了一项任务'],
+    error: ['hit an error', '遇到了错误']
+  };
+  function eventText(kind, text) {
+    const pair = defaults[kind];
+    return Array.isArray(pair) && (!text || pair.includes(text)) ? t(...pair) : text;
+  }
+  document.documentElement.lang = t('en', 'zh-CN');
+  document.title = t('Companion center', '伙伴中心');
+  document.querySelector('nav').setAttribute('aria-label', document.title);
+  if (zh) {
+    for (const el of document.querySelectorAll('[data-zh]')) el.textContent = el.dataset.zh;
+  }
+  function sourceName(source) {
+    if (source === 'setup-check') return t(source, '连接测试');
+    return source || t('AI', '助手');
+  }
+  return { zh, t, locale, eventText, sourceName };
+})();
+const { t: activityText, locale: activityLanguage } = activityLocale;
+const weekday = new Intl.DateTimeFormat(activityLanguage, { weekday: 'short' });
+const relativeTime = new Intl.RelativeTimeFormat(activityLanguage, { style: 'short' });
+
+function timeSince(at) {
+  const seconds = Math.max(0, Math.round((Date.now() - at) / 1000));
+  if (!Number.isFinite(seconds)) return '';
+  if (seconds < 60) return relativeTime.format(-seconds, 'second');
+  if (seconds < 3600) return relativeTime.format(-Math.floor(seconds / 60), 'minute');
+  if (seconds < 86400) return relativeTime.format(-Math.floor(seconds / 3600), 'hour');
+  return relativeTime.format(-Math.floor(seconds / 86400), 'day');
+}
 
 function fmtDur(ms) {
   const s = Math.round(ms / 1000);
-  if (s < 60) return `${s}s`;
+  if (s < 60) return activityText(`${s}s`, `${s}秒`);
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m`;
-  return `${Math.floor(m / 60)}h ${m % 60}m`;
+  if (m < 60) return activityText(`${m}m`, `${m}分钟`);
+  const hours = Math.floor(m / 60);
+  return activityText(`${hours}h ${m % 60}m`, `${hours}小时${m % 60}分`);
 }
 
 function renderChart(days) {
@@ -29,7 +69,10 @@ function renderChart(days) {
   days.forEach((d) => {
     const col = document.createElement('div');
     col.className = 'day' + (d.date === today ? ' today' : '');
-    col.title = `${d.date}: ${d.tasks} task${d.tasks === 1 ? '' : 's'}, ${fmtDur(d.activeMs)} active`;
+    col.title = activityText(
+      `${d.date}: ${d.tasks} task${d.tasks === 1 ? '' : 's'}, ${fmtDur(d.activeMs)} active`,
+      `${d.date}，完成 ${d.tasks} 项任务，工作 ${fmtDur(d.activeMs)}`
+    );
 
     const n = document.createElement('div');
     n.className = 'n';
@@ -44,7 +87,9 @@ function renderChart(days) {
 
     const label = document.createElement('div');
     label.className = 'd';
-    label.textContent = d.label;
+    // A calendar date must use local time, even west of UTC.
+    const day = new Date(d.date + 'T12:00:00');
+    label.textContent = Number.isNaN(day.getTime()) ? d.date : weekday.format(day);
 
     col.append(n, wrap, label);
     chart.appendChild(col);
@@ -57,7 +102,7 @@ function renderPerAi(rows) {
   if (!rows.length) {
     const p = document.createElement('div');
     p.className = 'empty';
-    p.textContent = 'No activity yet today.';
+    p.textContent = activityText('No activity yet today.', '今天还没有活动记录。');
     host.appendChild(p);
     return;
   }
@@ -66,11 +111,11 @@ function renderPerAi(rows) {
   const thead = document.createElement('thead');
   const hr = document.createElement('tr');
   [
-    ['Assistant', ''],
-    ['Done', 'num'],
-    ['Active', 'num'],
-    ['Confirms', 'num'],
-    ['Errors', 'num']
+    [activityText('Assistant', '助手'), ''],
+    [activityText('Done', '已完成'), 'num'],
+    [activityText('Active', '工作时长'), 'num'],
+    [activityText('Confirms', '确认请求'), 'num'],
+    [activityText('Errors', '错误'), 'num']
   ].forEach(([text, cls]) => {
     const th = document.createElement('th');
     if (cls) th.className = cls;
@@ -83,7 +128,7 @@ function renderPerAi(rows) {
   rows.forEach((r) => {
     const tr = document.createElement('tr');
     const cells = [
-      [r.name, ''],
+      [activityLocale.sourceName(r.name), ''],
       [String(r.tasks), 'num'],
       [fmtDur(r.activeMs), 'num'],
       [String(r.confirms), 'num'],
@@ -108,7 +153,7 @@ function renderEvents(events) {
   if (!events.length) {
     const li = document.createElement('li');
     li.className = 'empty';
-    li.textContent = 'Nothing yet.';
+    li.textContent = activityText('Nothing yet.', '暂无动态。');
     list.appendChild(li);
     return;
   }
@@ -116,14 +161,15 @@ function renderEvents(events) {
     const li = document.createElement('li');
     const who = document.createElement('span');
     who.className = 'who';
-    who.textContent = `${EVENT_ICON[e.kind] || '•'} ${e.name}`;
+    const name = activityLocale.sourceName(e.source && e.name);
+    who.textContent = `${EVENT_ICON[e.kind] || '•'} ${name}`;
     const what = document.createElement('span');
     what.className = 'what';
-    what.textContent = e.text;
-    what.title = e.text;
+    what.textContent = activityLocale.eventText(e.kind, e.text);
+    what.title = what.textContent;
     const ago = document.createElement('span');
     ago.className = 'ago';
-    ago.textContent = e.ago;
+    ago.textContent = timeSince(e.at);
     li.append(who, what, ago);
     list.appendChild(li);
   });
@@ -141,8 +187,10 @@ function render(data) {
 
 window.statsAPI.onActivity(render);
 
-(async () => {
-  render(await window.statsAPI.get());
-})();
+window.statsAPI.get().then(render).catch(() => {
+  $('companion-status').textContent = activityText(
+    'Activity could not be loaded. Retrying…', '暂时无法加载活动记录，正在重试…'
+  );
+});
 
 window.addEventListener('activity-refresh', e => render(e.detail));

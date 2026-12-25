@@ -45,6 +45,9 @@ app.whenReady().then(async () => {
     if (level >= 3) errors.push(message);
   });
   const run = (code) => win.webContents.executeJavaScript(code);
+  const visit = page => run("document.querySelector('nav [data-page=" + page + "]').click()");
+  const clickAction = type => run("document.querySelector('#companion [data-type=" + type + "]').click()");
+  const status = () => run("document.getElementById('companion-status').textContent");
   try {
     const { decodeSprite } = require('../src/sprite-image');
     assert(
@@ -64,14 +67,45 @@ app.whenReady().then(async () => {
       }),
       false
     );
-    await win.loadFile(path.join(__dirname, '../src/renderer/stats.html'));
+    // Exercise both languages even on hosts whose Electron locale is fixed.
+    const renderer = path.join(__dirname, '../src/renderer');
+    for (const language of ['zh-CN', 'en-US']) {
+      const zh = language.startsWith('zh');
+      await win.loadFile(path.join(renderer, 'stats.html'), { query: { lang: language } });
+      await pause(300);
+      assert.equal(await run('document.documentElement.lang'), zh ? 'zh-CN' : 'en');
+      assert.equal(await run("document.querySelector('header h1 span').textContent"), zh ? '桌面宠物' : 'Desktop Pet');
+      const text = await run("document.getElementById('companion').textContent + document.getElementById('activity').textContent");
+      assert.match(text, zh ? /会话与确认请求/ : /Sessions & prompts/);
+      assert.match(text, zh ? /今天还没有活动记录/ : /No activity yet today/);
+      assert.match(text, zh ? /工作时长/ : /Active in 7 days/);
+      assert.doesNotMatch(text, zh ? /Connection|Sessions & prompts|Focus recaps|No activity|Nothing yet|Minimal|Working/ : /会话与确认请求|专注回顾|暂无动态/);
+      await visit('inbox');
+      await clickAction('quietFocus');
+      await pause(200);
+      assert.match(await status(), zh ? /请先在小花园里开始专注/ : /Start a focus session first/);
+      const activity = await run(`(() => {
+        window.dispatchEvent(new CustomEvent('activity-refresh', {detail:{
+          totals:{tasks:1,activeMs:61000}, lifetimeTasks:1,
+          days:[{date:'2026-12-25',tasks:1,activeMs:61000}],
+          perAi:[{name:'Claude',tasks:1,activeMs:61000,confirms:0,errors:0}],
+          events:[{source:'claude',name:'Claude',kind:'done',at:Date.now()-90000,text:'finished a task'}]
+        }}));
+        return document.getElementById('activity').textContent + document.querySelector('#chart .day').title;
+      })()`);
+      assert.match(activity, zh ? /周五/ : /Fri/);
+      assert.match(activity, zh ? /完成了一项任务/ : /finished a task/);
+      assert.match(activity, zh ? /分钟前/ : /ago/);
+      assert.match(activity, /Claude/);
+      assert.doesNotMatch(activity.replaceAll('Claude', ''), zh ? /[a-z]/i : /[\u4e00-\u9fff]/u, 'Unexpected activity language');
+    }
+    await win.loadFile(path.join(renderer, 'stats.html'));
     await pause(500);
     assert(
       await run(
-        "document.getElementById('companion').textContent.includes('Sessions & prompts')"
+        "!!document.querySelector('#companion section[data-page=inbox]')"
       )
     );
-    const visit = page => run("document.querySelector('nav [data-page=" + page + "]').click()");
     assert(await run("document.getElementById('garden').offsetHeight > 0"));
     assert.equal(await run("document.querySelectorAll('#flowers .missing').length"), 7);
     await run("document.querySelector('[data-kind=pet]').click()");
@@ -94,7 +128,7 @@ app.whenReady().then(async () => {
     fs.writeFileSync(path.join(scratch,'garden.png'), (await win.webContents.capturePage()).toPNG());
     console.log('Garden screenshot:', path.join(scratch, 'garden.png'));
     await visit('setup');
-    await run("[...document.querySelectorAll('button')].find(b=>b.textContent==='Show terminal command').click()");
+    await clickAction('setupCommand');
     await pause(200);
     assert(await run('!!document.querySelector("#companion textarea")'));
     await visit('inbox');
@@ -151,25 +185,16 @@ app.whenReady().then(async () => {
         "document.getElementById('companion').textContent.includes('Allow test?')"
       )
     );
-    await run(
-      "[...document.querySelectorAll('button')].find(b=>b.textContent==='Acknowledge').click()"
-    );
+    await clickAction('ack');
     await pause(300);
     assert((await run('window.statsAPI.companion()')).prompts[0].acked);
     await visit('setup');
-    await run(
-      "[...document.querySelectorAll('button')].find(b=>b.textContent==='Test connection').click()"
-    );
+    await clickAction('test');
     await pause(400);
-    assert(
-      await run(
-        "document.getElementById('companion-status').textContent.includes('passed')"
-      )
-    );
+    assert.match(await status(), /passed|身份验证通过/);
+    assert((await run('window.statsAPI.companion()')).diagnostics.lastTest.ok);
     await visit('inbox');
-    await run(
-      "[...document.querySelectorAll('button')].find(b=>b.textContent==='15m quiet').click()"
-    );
+    await run(`document.querySelector('#companion [data-type=snooze][data-minutes="15"]').click()`);
     await pause(200);
     assert((await run('window.statsAPI.companion()')).diagnostics.quiet);
     await post({
@@ -210,8 +235,17 @@ app.whenReady().then(async () => {
     assert(!(await run('window.statsAPI.companion()')).prompts.some(p=>p.key==='test|stale'));
     const settings = new BrowserWindow({show:false,webPreferences:{preload:path.join(__dirname,'../src/settings-preload.js'),contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});
     settings.webContents.on('console-message', (_e,level,message)=>{if(level>=3) errors.push(message);});
-    await settings.loadFile(path.join(__dirname,'../src/renderer/settings.html'));
     const edit = code => settings.webContents.executeJavaScript(code);
+    for (const lang of ['en', 'zh-CN']) {
+      await settings.loadFile(path.join(renderer, 'settings.html'), { query: { lang } });
+      await pause(250);
+      assert.equal(await edit('document.title'), lang === 'en' ? 'Pet Settings' : '桌宠设置');
+      assert.equal(await edit("document.querySelector('label[for=wander]').textContent"),
+        lang === 'en' ? 'Wander on its own' : '自主漫步');
+      assert.equal(await edit("document.querySelector('#swatches [data-color=pink]').getAttribute('aria-label')"),
+        lang === 'en' ? 'Pink' : '粉色');
+    }
+    console.log('PASS Chinese and English navigation, activity, messages and settings');
     const png = await edit(`(() => {const c=document.createElement('canvas');c.width=4;c.height=4;const x=c.getContext('2d');x.fillStyle='red';x.fillRect(0,0,4,4);return c.toDataURL().split(',')[1];})()`);
     const spritePath=path.join(scratch,'test-sheet.png');fs.writeFileSync(spritePath,Buffer.from(png,'base64'));
     dialog.showOpenDialog=async()=>({canceled:false,filePaths:[spritePath]});
@@ -219,9 +253,9 @@ app.whenReady().then(async () => {
     assert((await edit('window.settingsAPI.pickSprite()')).ok);
     await edit("document.getElementById('spriteReset').click()"); await pause(250);
     assert.equal(await edit("document.getElementById('spriteEditor').hidden"),false);
-    await edit(`document.getElementById('spriteCols').value='2';document.getElementById('spriteRows').value='2';var f=document.querySelector('[aria-label="idle Row (1-based)"]');f.value='3';f.dispatchEvent(new Event('input'));`);
+    await edit(`document.getElementById('spriteCols').value='2';document.getElementById('spriteRows').value='2';var f=document.querySelector('[data-mood="idle"][data-field="row"]');f.value='3';f.dispatchEvent(new Event('input'));`);
     assert(await edit("document.getElementById('spriteApply').disabled"));
-    await edit(`var f=document.querySelector('[aria-label="idle Row (1-based)"]');f.value='2';f.dispatchEvent(new Event('input'));document.getElementById('spriteApply').click();`);
+    await edit(`var f=document.querySelector('[data-mood="idle"][data-field="row"]');f.value='2';f.dispatchEvent(new Event('input'));document.getElementById('spriteApply').click();`);
     await pause(250);
     assert.equal((await edit('window.settingsAPI.get()')).sprite.moods.idle.row,1);
     await edit("document.getElementById('lowPower').click()");await pause(100);

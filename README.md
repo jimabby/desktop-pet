@@ -10,6 +10,11 @@ is working**.
 
 ## Pocket garden • 0.4.0 beta
 
+The right-click menu, tray, settings, companion center and pet bubbles follow
+your preferred system language on startup. Chinese locales use Simplified
+Chinese and other locales use English. Assistant messages and custom names
+stay in their original language.
+
 Right-click your pet and open **Companion center → Garden**. Pet, treat,
 play or finish a focus block. Two **different** activities on the same local
 day grow one flower. Seven flowers complete the collection, with no streak to

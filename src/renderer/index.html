@@ -2,6 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <title>Desktop Pet</title>
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline';" />
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="cosmetics.css" />
@@ -11,7 +12,7 @@
     <!-- Only #pet-zone captures the mouse; everything else is click-through. -->
     <div id="stage">
       <div id="bubble" class="hidden">
-        <span id="bubble-text"></span>
+        <span id="bubble-text" role="status" aria-live="polite" aria-atomic="true"></span>
         <span id="bubble-link" class="bubble-link hidden" role="button" tabindex="0"></span>
       </div>
 
@@ -66,7 +67,7 @@
           <!-- little arms that wave while working / being petted -->
           <div class="arm left" aria-hidden="true"></div>
           <div class="arm right" aria-hidden="true"></div>
-          <div class="zzz">z<span>z</span><span>z</span></div>
+          <div class="zzz" aria-hidden="true">z<span>z</span><span>z</span></div>
           <!-- cozy sleeping blanket — only visible in mood-sleeping -->
           <div class="blanket" aria-hidden="true"><span class="blanket-fold"></span></div>
         </div>

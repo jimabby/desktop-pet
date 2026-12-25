@@ -141,7 +141,7 @@ function csvCell(v) {
   return '"' + s.replace(/"/g, '""') + '"';
 }
 function installCompanion(c) {
-  const { app, ipcMain, dialog, nativeImage, screen, store } = c;
+  const { ui, app, ipcMain, dialog, nativeImage, screen, store } = c;
   let toyTimer = null,
     toyEnd = 0;
   const lastCare = new Map();
@@ -174,7 +174,7 @@ function installCompanion(c) {
     ]) {
       if (before < threshold && after >= threshold) {
         c.doTrick(trick);
-        c.notice(`friendship milestone: ${threshold} affection! 💕`);
+        c.notice(ui(`friendship milestone: ${threshold} affection! 💕`, `亲密度达到 ${threshold} 啦！💕`));
       }
     }
     c.pushActivity();
@@ -242,7 +242,7 @@ function installCompanion(c) {
         : [screen.getPrimaryDisplay()]
       ).map((d, i) => ({
         id: String(d.id),
-        label: d.label || `Display ${i + 1}`
+        label: d.label || ui(`Display ${i + 1}`, `显示器 ${i + 1}`)
       })),
       profiles: Object.keys(PRESETS),
       savedProfiles: Object.keys(store.get('profiles') || {})
@@ -307,7 +307,7 @@ function installCompanion(c) {
       };
     }
     if (a.type === 'setupCommand' || a.type === 'copySetupCommand') {
-      const payload = JSON.stringify({source:'setup-check',session:'manual',event:'session-start',mood:'happy',text:'Integration connected!',ttl:3000});
+      const payload = JSON.stringify({source:'setup-check',session:'manual',event:'session-start',mood:'happy',text:ui('Integration connected!', '连接成功！'),ttl:3000});
       const quote = value => "'" + value.replace(/'/g, "'\"'\"'") + "'";
       const psQuote = value => "'" + value.replace(/'/g, "''") + "'";
       const endpoint = `http://127.0.0.1:${c.getPort()}/state`;
@@ -319,7 +319,7 @@ function installCompanion(c) {
     }
     if (a.type === 'sampleEvent') {
       const eventId = crypto.randomUUID();
-      const body = JSON.stringify({source:'setup-check',session:'sample',event:'session-start',eventId,mood:'happy',text:'Integration connected!',ttl:3000});
+      const body = JSON.stringify({source:'setup-check',session:'sample',event:'session-start',eventId,mood:'happy',text:ui('Integration connected!', '连接成功！'),ttl:3000});
       const received = await new Promise(resolve => {
         const req = http.request({hostname:'127.0.0.1',port:c.getPort(),path:'/state',method:'POST',headers:{'X-Pet-Token':c.effectiveToken(),'Content-Type':'application/json'},timeout:2000}, res => {
           res.resume(); res.on('end', () => resolve(res.statusCode === 200 && c.sessions.hasEvent({source:'setup-check',session:'sample',eventId})));
@@ -397,7 +397,7 @@ function installCompanion(c) {
     } else if (a.type === 'treat') {
       if (!affection('treat', 3)) return { message: 'Still chewing! Give me a second.' };
       c.doTrick('kiss');
-      if (!c.inQuietHours()) c.notice('a treat! thank you 💕');
+      if (!c.inQuietHours()) c.notice(ui('a treat! thank you 💕', '好吃！谢谢你 💕'));
       return { message: 'Treat enjoyed! +3 affection' };
     } else if (a.type === 'toy') {
       if (toyTimer) stopToy();
@@ -441,7 +441,7 @@ function installCompanion(c) {
           c.savePosition();
         }, 80);
         affection('play', 2);
-        c.notice('move your cursor — I’ll chase it! 🧶');
+        c.notice(ui('move your cursor — I’ll chase it! 🧶', '动动鼠标，我来追！🧶'));
       }
     } else if (a.type === 'position') {
       const settings = safeSettings({
@@ -493,7 +493,7 @@ function installCompanion(c) {
     } else if (a.type === 'restore') {
       const r = await dialog.showOpenDialog(parent(), {
         properties: ['openFile'],
-        filters: [{ name: 'Pet backup', extensions: ['json'] }]
+        filters: [{ name: ui('Pet backup', '桌宠备份'), extensions: ['json'] }]
       });
       if (r.canceled || !r.filePaths.length) return { cancelled: true };
       if (fs.statSync(r.filePaths[0]).size > 6 * 1024 * 1024)
@@ -589,12 +589,12 @@ function installCompanion(c) {
       }
       const answer = await dialog.showMessageBox(parent(), {
         type: 'question',
-        buttons: ['Restore', 'Cancel'],
+        buttons: [ui('Restore', '恢复'), ui('Cancel', '取消')],
         defaultId: 1,
         cancelId: 1,
-        message: 'Restore appearance and preferences?',
+        message: ui('Restore appearance and preferences?', '要恢复外观和偏好设置吗？'),
         detail:
-          'Your current config will be backed up. Tokens, task totals, login settings, and live sessions are kept.'
+          ui('Your current config will be backed up. Tokens, task totals, login settings, and live sessions are kept.', '将先备份当前配置。访问令牌、任务统计、登录设置和正在进行的会话都会保留。')
       });
       if (answer.response !== 0) return { cancelled: true };
       store.flushNow();

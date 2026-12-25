@@ -229,7 +229,14 @@ ipcMain.on('pet-state', (_e, st) => {
 });
 
 function chineseUI() {
-  return app.getLocale?.().startsWith('zh') || false;
+  const language = app.getPreferredSystemLanguages?.()?.[0] || app.getLocale?.() || 'en';
+  return /^zh(?:[-_]|$)/i.test(language);
+}
+
+// Ask the OS once per window load and pass the same choice to Chromium.
+// The browser's preferred language can differ from the native menu language.
+function ui(en, zh) {
+  return chineseUI() ? zh : en;
 }
 
 function defaultPosition() {
@@ -317,7 +324,7 @@ function createWindow() {
   // by telling us when the cursor is over an interactive element.
   win.setIgnoreMouseEvents(true, { forward: true });
 
-  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'), { query: { lang: ui('en', 'zh-CN') } });
 
   // Push current settings to the renderer once it's ready.
   win.webContents.on('did-finish-load', () => {
@@ -349,7 +356,7 @@ function recordCare(kind) {
   store.set('garden', next);
   if (next.blooms !== previous.blooms) {
     pushSettingsWindow();
-    if (!inQuietHours()) notice(chineseUI() ? '小花园开花啦！' : 'A flower opened in your pocket garden!');
+    if (!inQuietHours()) notice(ui('A flower opened in your pocket garden!', '小花园开花啦！'));
   }
   if (statsWin && !statsWin.isDestroyed()) statsWin.webContents.send('garden-change');
 }
@@ -467,12 +474,12 @@ function sendMorningGreeting() {
   let msg;
   if (!store.get('gardenHintSeen')) {
     store.set('gardenHintSeen', true);
-    msg = chineseUI() ? '右键打开小花园，和我种朵花吧！' : 'Right-click → Companion center to grow a flower!';
-  } else if (h < 5) msg = 'still up? 🌙 a new day already';
-  else if (total > 0) msg = `good morning! ${total} task${total > 1 ? 's' : ''} done yesterday 🌟`;
-  else if (h < 12) msg = 'good morning! 🌅';
-  else if (h < 17) msg = 'good afternoon! ☀️';
-  else msg = 'good evening! 🌙';
+    msg = ui('Right-click → Companion center to grow a flower!', '右键打开小花园，和我种朵花吧！');
+  } else if (h < 5) msg = ui('still up? 🌙 a new day already', '还没睡吗？🌙 已经是新的一天啦');
+  else if (total > 0) msg = ui(`good morning! ${total} task${total > 1 ? 's' : ''} done yesterday 🌟`, `早上好！昨天完成了 ${total} 项任务 🌟`);
+  else if (h < 12) msg = ui('good morning! 🌅', '早上好！🌅');
+  else if (h < 17) msg = ui('good afternoon! ☀️', '下午好！☀️');
+  else msg = ui('good evening! 🌙', '晚上好！🌙');
 
   // Fire after the wave-hello trick (700ms) has finished playing (~1.7s).
   setTimeout(() => notice(msg), 2500);
@@ -498,6 +505,12 @@ function awaySummary(since) {
   }
   const waiting = [...openConfirms.values()].filter((c) => !c.acked).length;
   const parts = [];
+  if (chineseUI()) {
+    if (n.done) parts.push(`完成 ${n.done} 项`);
+    if (n.error) parts.push(`${n.error} 项出错`);
+    if (waiting) parts.push(`${waiting} 项待确认`);
+    return parts.length ? `你离开期间，${parts.join('，')} 📋` : '';
+  }
   if (n.done) parts.push(`${n.done} done`);
   if (n.error) parts.push(`${n.error} error${n.error > 1 ? 's' : ''}`);
   if (waiting) parts.push(`${waiting} waiting on you`);
@@ -663,7 +676,7 @@ function classify(state) {
   const key = sourceKey(state);
   const event = eventOf(state);
   const kind = event === 'confirm' ? 'confirm' : event === 'done' ? 'done' : event === 'error' ? 'error' : '';
-  const text = state.text || DEFAULT_EVENT_TEXT[kind] || '';
+  const text = localizedEvent(kind, state.text);
   let repeat = false;
   if (kind === 'confirm') {
     const now = Date.now();
@@ -731,10 +744,15 @@ const MAX_EVENTS = 50;
 const RECENT_IN_TRAY = 8;
 
 const DEFAULT_EVENT_TEXT = {
-  confirm: 'needs you to confirm',
-  error: 'hit an error',
-  done: 'finished a task'
+  confirm: ['needs you to confirm', '需要你确认'],
+  error: ['hit an error', '遇到了错误'],
+  done: ['finished a task', '完成了一项任务']
 };
+
+function localizedEvent(kind, text) {
+  const pair = DEFAULT_EVENT_TEXT[kind];
+  return Array.isArray(pair) && (!text || pair.includes(text)) ? ui(...pair) : (text || '');
+}
 
 function logEvent(source, kind, text) {
   const events = (store.get('events') || []).slice(-(MAX_EVENTS - 1));
@@ -745,28 +763,28 @@ function logEvent(source, kind, text) {
 const EVENT_ICON = { confirm: '👀', error: '⚠️', done: '✅' };
 function timeAgo(ms) {
   const s = Math.round((Date.now() - ms) / 1000);
-  if (s < 60) return `${s}s ago`;
+  if (s < 60) return ui(`${s}s ago`, `${s} 秒前`);
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
+  if (m < 60) return ui(`${m}m ago`, `${m} 分钟前`);
   const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  return `${Math.floor(h / 24)}d ago`;
+  if (h < 24) return ui(`${h}h ago`, `${h} 小时前`);
+  return ui(`${Math.floor(h / 24)}d ago`, `${Math.floor(h / 24)} 天前`);
 }
 
 function recentSubmenu() {
   const events = store.get('events') || [];
-  if (!events.length) return [{ label: 'Nothing yet', enabled: false }];
+  if (!events.length) return [{ label: ui('Nothing yet', '暂无记录'), enabled: false }];
   const items = events
     .slice(-RECENT_IN_TRAY)
     .reverse()
     .map((e) => {
-      const who = (Object.hasOwn(SOURCE_NAMES,e.source) ? SOURCE_NAMES[e.source] : '') || e.source || 'AI';
+      const who = sourceLabel(e.source);
       const icon = EVENT_ICON[e.kind] || '•';
-      return { label: `${icon} ${who}: ${e.text}  (${timeAgo(e.at)})`, enabled: false };
+      return { label: `${icon} ${who}: ${localizedEvent(e.kind, e.text)}  (${timeAgo(e.at)})`, enabled: false };
     });
   items.push({ type: 'separator' });
   items.push({
-    label: 'Clear log',
+    label: ui('Clear log', '清空记录'),
     click: () => {
       store.set('events', []);
       pushActivity();
@@ -784,7 +802,8 @@ function bumpLifetime() {
   store.set('lifetimeTasks', after);
   for (const [name, need] of Object.entries(COSMETIC_UNLOCKS)) {
     if (after >= need && !earned(name, before, need, store.get('garden').blooms)) {
-      notice(`unlocked the ${name}! 🎁 (tray ▸ Settings to wear it)`);
+      const item = { glasses: '眼镜', cap: '帽子', headphones: '耳机', scarf: '围巾', crown: '王冠' }[name];
+      notice(ui(`unlocked the ${name}! 🎁 (tray ▸ Settings to wear it)`, `解锁了${item}！🎁 去「设置」里戴上吧`));
     }
   }
   pushSettingsWindow();
@@ -812,7 +831,7 @@ function notifyWhenHidden(state, info) {
   const important = info.kind === 'confirm' || info.kind === 'error';
   if (!important) return;
 
-  const who = (Object.hasOwn(SOURCE_NAMES,info.src) ? SOURCE_NAMES[info.src] : '') || state.source || 'AI';
+  const who = sourceLabel(info.src || state.source);
   const text = info.text;
   // A re-announced prompt shouldn't stack up notifications while you're away.
   if (info.repeat) return;
@@ -820,8 +839,8 @@ function notifyWhenHidden(state, info) {
   const name = store.get('name');
   const n = new Notification({
     title: state.attention
-      ? `${who} needs you${name ? ` — ${name} is waiting` : ''}`
-      : `${who} hit an error`,
+      ? ui(`${who} needs you${name ? ` — ${name} is waiting` : ''}`, `${who} 需要确认${name ? `，${name} 正等着你` : ''}`)
+      : ui(`${who} hit an error`, `${who} 遇到了错误`),
     body: String(text).slice(0, 200),
     silent: !!store.get('muted')
   });
@@ -834,28 +853,40 @@ function notifyWhenHidden(state, info) {
 
 function fmtDur(ms) {
   const s = Math.round(ms / 1000);
-  if (s < 60) return `${s}s`;
+  if (s < 60) return ui(`${s}s`, `${s} 秒`);
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m`;
-  return `${Math.floor(m / 60)}h ${m % 60}m`;
+  if (m < 60) return ui(`${m}m`, `${m} 分钟`);
+  return ui(`${Math.floor(m / 60)}h ${m % 60}m`, `${Math.floor(m / 60)} 小时 ${m % 60} 分钟`);
 }
 
 const SOURCE_NAMES = { claude: 'Claude', chatgpt: 'ChatGPT', gemini: 'Gemini', deepseek: 'DeepSeek' };
 
+function sourceLabel(src) {
+  if (src === 'setup-check') return ui(src, '连接测试');
+  return (Object.hasOwn(SOURCE_NAMES, src) ? SOURCE_NAMES[src] : src) || ui('AI', '助手');
+}
+
 function statsSubmenu() {
   const s = store.get('stats');
   if (!s || s.date !== todayStr() || !Object.keys(s.perAi || {}).length) {
-    return [{ label: 'No activity yet today', enabled: false }];
+    return [{ label: ui('No activity yet today', '今天还没有活动'), enabled: false }];
   }
   const items = Object.entries(s.perAi).map(([src, a]) => {
-    let label = `${(Object.hasOwn(SOURCE_NAMES,src) ? SOURCE_NAMES[src] : '') || src}: ${a.tasks} done · ${fmtDur(a.activeMs)} active`;
+    const who = sourceLabel(src);
+    if (chineseUI()) {
+      let label = `${who}：完成 ${a.tasks} 项 · 活跃 ${fmtDur(a.activeMs)}`;
+      if (a.confirms) label += ` · 确认 ${a.confirms} 次`;
+      if (a.errors) label += ` · 出错 ${a.errors} 次`;
+      return { label, enabled: false };
+    }
+    let label = `${who}: ${a.tasks} done · ${fmtDur(a.activeMs)} active`;
     if (a.confirms) label += ` · ${a.confirms} confirm${a.confirms > 1 ? 's' : ''}`;
     if (a.errors) label += ` · ${a.errors} err`;
     return { label, enabled: false };
   });
   items.push({ type: 'separator' });
   items.push({
-    label: 'Reset today',
+    label: ui('Reset today', '清空今日统计'),
     click: () => {
       sessions.tick();
       store.set('stats', { date: todayStr(), perAi: {} });
@@ -1086,21 +1117,21 @@ function doTrick(name) {
 }
 
 const TRICKS = [
-  ['💃 Dance', 'dance'],
-  ['🤸 Backflip', 'flip'],
-  ['👋 Wave', 'wave'],
-  ['🌀 Spin', 'spin'],
-  ['🥱 Yawn & stretch', 'yawn'],
-  ['👀 Curious tilt', 'curious'],
-  ['🐾 Shake it off', 'shake'],
-  ['💕 Blow a kiss', 'kiss'],
-  ['👃 Sniff around', 'sniff'],
-  ['🐾 Give a paw', 'paw'],
-  ['✨ Groom', 'groom']
+  ['💃 Dance', 'dance', '💃 跳舞'],
+  ['🤸 Backflip', 'flip', '🤸 后空翻'],
+  ['👋 Wave', 'wave', '👋 挥手'],
+  ['🌀 Spin', 'spin', '🌀 转圈'],
+  ['🥱 Yawn & stretch', 'yawn', '🥱 打哈欠伸懒腰'],
+  ['👀 Curious tilt', 'curious', '👀 歪头看看'],
+  ['🐾 Shake it off', 'shake', '🐾 抖一抖'],
+  ['💕 Blow a kiss', 'kiss', '💕 飞吻'],
+  ['👃 Sniff around', 'sniff', '👃 闻一闻'],
+  ['🐾 Give a paw', 'paw', '🐾 握爪'],
+  ['✨ Groom', 'groom', '✨ 梳毛']
 ];
 
 function trickMenuItems() {
-  return TRICKS.map(([label, name]) => ({ label, click: () => doTrick(name) }));
+  return TRICKS.map(([en, name, zh]) => ({ label: ui(en, zh), click: () => doTrick(name) }));
 }
 
 // Right-clicking the pet opens this play menu, so the tricks are one click
@@ -1108,15 +1139,15 @@ function trickMenuItems() {
 function showPetMenu() {
   if (!win || win.isDestroyed()) return;
   Menu.buildFromTemplate([
-    { label: chineseUI() ? '小花园 · 伙伴中心…' : 'Companion center…', click: () => openStats() },
+    { label: ui('Companion center…', '小花园 · 伙伴中心…'), click: () => openStats() },
     { type: 'separator' },
     ...trickMenuItems(),
     { type: 'separator' },
     { label: focusLabel(), click: toggleFocus },
-    { label: chineseUI() ? '活动记录…' : 'Activity…', click: () => openStats('activity') },
-    { label: 'Settings…', click: openSettings },
+    { label: ui('Activity…', '活动记录…'), click: () => openStats('activity') },
+    { label: ui('Settings…', '设置…'), click: openSettings },
     { type: 'separator' },
-    { label: 'Hide pet', click: togglePetVisible }
+    { label: ui('Hide pet', '隐藏桌宠'), click: togglePetVisible }
   ]).popup({ window: win });
 }
 
@@ -1183,8 +1214,9 @@ function toggleFocus() {
 }
 
 function focusLabel() {
-  if (!focusState) return 'Start focus session';
+  if (!focusState) return ui('Start focus session', '开始专注');
   const left = Math.max(0, Math.ceil((focusState.endsAt - Date.now()) / 60000));
+  if (chineseUI()) return `${focusState.phase === 'work' ? '专注中' : '休息中'} · 约剩 ${left} 分钟 · 停止`;
   return `${focusState.phase === 'work' ? 'Focusing' : 'On break'} · ~${left}m — Stop`;
 }
 
@@ -1199,8 +1231,8 @@ function toggleFlag(key) {
 
 function quietLabel() {
   const q = store.get('quiet') || {};
-  if (!q.enabled) return 'Quiet hours';
-  return `Quiet hours (${q.from}–${q.to})${inQuietHours() ? ' · on now' : ''}`;
+  if (!q.enabled) return ui('Quiet hours', '免打扰时段');
+  return ui(`Quiet hours (${q.from}–${q.to})${inQuietHours() ? ' · on now' : ''}`, `免打扰时段（${q.from}–${q.to}）${inQuietHours() ? ' · 已生效' : ''}`);
 }
 
 function toggleQuiet() {
@@ -1244,7 +1276,7 @@ function answerLatestConfirm() {
   }
   if (!latest) {
     showPet();
-    notice('nothing is waiting on you ✨');
+    notice(ui('nothing is waiting on you ✨', '目前没有待确认的事项 ✨'));
     return;
   }
   // Stays in the map (marked) so a re-announcement still counts as the same
@@ -1275,7 +1307,7 @@ function canAutoUpdate() {
 
 function checkForUpdates({ interactive = false } = {}) {
   if (!canAutoUpdate()) {
-    if (interactive) notice('updates only work in a packaged build');
+    if (interactive) notice(ui('updates only work in a packaged build', '仅打包版支持检查更新'));
     return;
   }
   if (updaterChecking) return;
@@ -1295,25 +1327,25 @@ function checkForUpdates({ interactive = false } = {}) {
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.removeAllListeners();
 
-  autoUpdater.on('update-available', (info) => notice(`update ${info.version} downloading… ⬇️`));
+  autoUpdater.on('update-available', (info) => notice(ui(`update ${info.version} downloading… ⬇️`, `正在下载新版 ${info.version}… ⬇️`)));
   autoUpdater.on('update-not-available', () => {
-    if (interactive) notice("you're up to date! ✨");
+    if (interactive) notice(ui("you're up to date! ✨", '已经是最新版本啦！✨'));
   });
   autoUpdater.on('update-downloaded', (info) => {
     updateReady = info.version;
-    notice(`update ${info.version} ready — restart to apply 🎉`);
+    notice(ui(`update ${info.version} ready — restart to apply 🎉`, `新版 ${info.version} 已就绪，重启后生效 🎉`));
     buildTrayMenu();
   });
   autoUpdater.on('error', (err) => {
     updaterChecking = false;
     console.error('[pet] update check failed:', err && err.message);
-    if (interactive) notice('could not check for updates 😞');
+    if (interactive) notice(ui('could not check for updates 😞', '暂时无法检查更新 😞'));
   });
 
   Promise.resolve(autoUpdater.checkForUpdates())
     .catch((err) => {
       console.error('[pet] update check failed:', err && err.message);
-      if (interactive) notice('no update channel configured');
+      if (interactive) notice(ui('no update channel configured', '尚未配置更新渠道'));
     })
     .finally(() => {
       updaterChecking = false;
@@ -1351,7 +1383,7 @@ function openStats(page = 'garden') {
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
-    title: 'Companion center',
+    title: ui('Companion center', '伙伴中心'),
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'stats-preload.js'),
@@ -1359,7 +1391,7 @@ function openStats(page = 'garden') {
       nodeIntegration: false
     }
   });
-  statsWin.loadFile(path.join(__dirname, 'renderer', 'stats.html'), { query: { page } });
+  statsWin.loadFile(path.join(__dirname, 'renderer', 'stats.html'), { query: { page, lang: ui('en', 'zh-CN') } });
   statsWin.once('ready-to-show', () => statsWin.show());
   statsWin.on('closed', () => (statsWin = null));
 }
@@ -1378,7 +1410,7 @@ function activityReport() {
     const found = history.find((h) => h.date === date);
     days.push({
       date,
-      label: d.toLocaleDateString(undefined, { weekday: 'short' }),
+      label: d.toLocaleDateString(ui('en-US', 'zh-CN'), { weekday: 'short' }),
       tasks: found ? found.tasks || 0 : 0,
       activeMs: found ? found.activeMs || 0 : 0
     });
@@ -1397,7 +1429,7 @@ function activityReport() {
     lifetimeTasks: store.get('lifetimeTasks') || 0,
     events: (store.get('events') || []).slice().reverse().map((e) => ({
       ...e,
-      name: (Object.hasOwn(SOURCE_NAMES,e.source) ? SOURCE_NAMES[e.source] : '') || e.source || 'AI',
+      name: sourceLabel(e.source),
       ago: timeAgo(e.at)
     }))
   };
@@ -1432,7 +1464,7 @@ function openSettings() {
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
-    title: 'Pet Settings',
+    title: ui('Pet Settings', '桌宠设置'),
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'settings-preload.js'),
@@ -1440,7 +1472,7 @@ function openSettings() {
       nodeIntegration: false
     }
   });
-  settingsWin.loadFile(path.join(__dirname, 'renderer', 'settings.html'));
+  settingsWin.loadFile(path.join(__dirname, 'renderer', 'settings.html'), { query: { lang: ui('en', 'zh-CN') } });
   settingsWin.once('ready-to-show', () => settingsWin.show());
   settingsWin.on('closed', () => (settingsWin = null));
 }
@@ -1566,7 +1598,7 @@ ipcMain.on('settings:set', (_e, cfg) => {
   if (trayDirty) {
     buildTrayMenu();
     if (tray && !serverError) {
-      tray.setToolTip(store.get('name') ? `${store.get('name')} — Desktop Pet` : 'Desktop Pet');
+      tray.setToolTip(store.get('name') ? `${store.get('name')} — ${ui('Desktop Pet', '桌面宠物')}` : ui('Desktop Pet', '桌面宠物'));
     }
   }
 });
@@ -1641,9 +1673,9 @@ function migrateInlineSprite() {
 ipcMain.handle('settings:pickSprite', async () => {
   const parent = settingsWin && !settingsWin.isDestroyed() ? settingsWin : undefined;
   const res = await dialog.showOpenDialog(parent, {
-    title: 'Choose a sprite sheet',
+    title: ui('Choose a sprite sheet', '选择动画图集'),
     properties: ['openFile'],
-    filters: [{ name: 'Sprite sheet', extensions: ['png', 'gif', 'webp'] }]
+    filters: [{ name: ui('Sprite sheet', '动画图集'), extensions: ['png', 'gif', 'webp'] }]
   });
   if (res.canceled || !res.filePaths.length) return { ok: false };
 
@@ -1776,11 +1808,13 @@ ipcMain.handle('settings:installHooks', async () => {
   const parent = settingsWin && !settingsWin.isDestroyed() ? settingsWin : undefined;
   const { response } = await dialog.showMessageBox(parent, {
     type: 'question',
-    buttons: ['Install', 'Cancel'],
+    buttons: [ui('Install', '安装'), ui('Cancel', '取消')],
     defaultId: 0,
     cancelId: 1,
-    message: 'Add the pet to Claude Code?',
-    detail: `This adds hook entries to ${file} that run:\n${hookCommand()}\n\nYour other settings and hooks are kept, and the current file is backed up first. Needs Node.js on your PATH.`
+    message: ui('Add the pet to Claude Code?', '将桌宠接入 Claude Code 吗？'),
+    detail: chineseUI()
+      ? `将在 ${file} 中添加钩子，运行以下命令：\n${hookCommand()}\n\n会先备份当前文件，并保留已有设置和钩子。请确保系统能通过 PATH 找到 Node.js。`
+      : `This adds hook entries to ${file} that run:\n${hookCommand()}\n\nYour other settings and hooks are kept, and the current file is backed up first. Needs Node.js on your PATH.`
   });
   if (response !== 0) return { ok: false, cancelled: true };
 
@@ -1847,52 +1881,52 @@ function toggleLaunchAtLogin() {
 function buildTrayMenu() {
   const visible = win ? win.isVisible() : true;
   const menu = Menu.buildFromTemplate([
-    { label: store.get('name') ? `🐾 ${store.get('name')}` : 'Desktop Pet', enabled: false },
+    { label: store.get('name') ? `🐾 ${store.get('name')}` : ui('Desktop Pet', '桌面宠物'), enabled: false },
     // Connection status: without this, a server that never bound leaves the pet
     // looking perfectly healthy while silently ignoring every AI event.
     serverError
-      ? { label: `⚠️ offline — ${serverError}`, enabled: false }
+      ? { label: ui(`⚠️ offline — ${serverError}`, `⚠️ 离线（${serverError}）`), enabled: false }
       : {
           label: serverPort
-            ? `● listening on :${serverPort}${serverPort === PET_PORT ? '' : ' (fallback)'}`
-            : '○ starting…',
+            ? ui(`● listening on :${serverPort}${serverPort === PET_PORT ? '' : ' (fallback)'}`, `● 正在监听本机端口 ${serverPort}${serverPort === PET_PORT ? '' : '（备用）'}`)
+            : ui('○ starting…', '○ 正在启动…'),
           enabled: false
         },
     { type: 'separator' },
-    { label: chineseUI() ? '小花园 · 伙伴中心…' : 'Companion center…', click: () => openStats() },
-    { label: store.get('presentation') ? (chineseUI() ? '演示模式已隐藏桌宠' : 'Hidden for presentation') : visible ? 'Hide pet' : 'Show pet',
+    { label: ui('Companion center…', '小花园 · 伙伴中心…'), click: () => openStats() },
+    { label: store.get('presentation') ? (ui('Hidden for presentation', '演示模式已隐藏桌宠')) : visible ? ui('Hide pet', '隐藏桌宠') : ui('Show pet', '显示桌宠'),
       enabled: !store.get('presentation'), click: togglePetVisible },
-    { label: 'Wake / Poke', click: () => win && win.webContents.send('pet-click') },
-    { label: 'Tricks', submenu: trickMenuItems() },
+    { label: ui('Wake / Poke', '叫醒或戳一戳'), click: () => win && win.webContents.send('pet-click') },
+    { label: ui('Tricks', '表演动作'), submenu: trickMenuItems() },
     { label: focusLabel(), click: toggleFocus },
-    { label: 'Today', submenu: statsSubmenu() },
-    { label: 'Recent', submenu: recentSubmenu() },
-    { label: 'Activity…', click: () => openStats('activity') },
-    { label: 'Settings…', click: openSettings },
+    { label: ui('Today', '今日统计'), submenu: statsSubmenu() },
+    { label: ui('Recent', '最近记录'), submenu: recentSubmenu() },
+    { label: ui('Activity…', '活动记录…'), click: () => openStats('activity') },
+    { label: ui('Settings…', '设置…'), click: openSettings },
     {
-      label: 'Behavior',
+      label: ui('Behavior', '行为'),
       submenu: [
         {
-          label: 'Wander on its own',
+          label: ui('Wander on its own', '自主漫步'),
           type: 'checkbox',
           checked: store.get('wander') !== false,
           click: () => toggleFlag('wander')
         },
         {
-          label: 'Throw physics',
+          label: ui('Throw physics', '抛掷和弹跳'),
           type: 'checkbox',
           checked: store.get('physics') !== false,
           click: () => toggleFlag('physics')
         },
         {
-          label: 'Time-of-day tint',
+          label: ui('Time-of-day tint', '色调随时间变化'),
           type: 'checkbox',
           checked: store.get('timeOfDay') !== false,
           click: () => toggleFlag('timeOfDay')
         },
         { type: 'separator' },
         {
-          label: 'Notify when hidden',
+          label: ui('Notify when hidden', '隐藏时发送通知'),
           type: 'checkbox',
           checked: store.get('notifyWhenHidden') !== false,
           click: () => toggleFlag('notifyWhenHidden')
@@ -1906,7 +1940,7 @@ function buildTrayMenu() {
       ]
     },
     {
-      label: 'Reset position',
+      label: ui('Reset position', '重置位置'),
       click: () => {
         if (!win) return;
         const pos = defaultPosition();
@@ -1917,10 +1951,10 @@ function buildTrayMenu() {
       }
     },
     {
-      label: 'Size',
+      label: ui('Size', '大小'),
       submenu: [
         {
-          label: 'Bigger',
+          label: ui('Bigger', '放大'),
           enabled: clampScale(store.get('scale')) < MAX_SCALE,
           click: () => {
             stepScale(1);
@@ -1928,7 +1962,7 @@ function buildTrayMenu() {
           }
         },
         {
-          label: 'Smaller',
+          label: ui('Smaller', '缩小'),
           enabled: clampScale(store.get('scale')) > MIN_SCALE,
           click: () => {
             stepScale(-1);
@@ -1936,7 +1970,7 @@ function buildTrayMenu() {
           }
         },
         {
-          label: 'Reset size',
+          label: ui('Reset size', '恢复默认大小'),
           click: () => {
             applyScale(1);
             buildTrayMenu();
@@ -1945,9 +1979,9 @@ function buildTrayMenu() {
       ]
     },
     { type: 'separator' },
-    { label: 'Mute sounds', type: 'checkbox', checked: !!store.get('muted'), click: toggleMuted },
+    { label: ui('Mute sounds', '静音'), type: 'checkbox', checked: !!store.get('muted'), click: toggleMuted },
     {
-      label: process.platform === 'linux' ? 'Launch at login (unsupported on Linux)' : 'Launch at login',
+      label: process.platform === 'linux' ? ui('Launch at login (unsupported on Linux)', '登录时启动（Linux 暂不支持）') : ui('Launch at login', '登录时启动'),
       enabled: process.platform !== 'linux',
       type: 'checkbox',
       checked: !!store.get('launchAtLogin'),
@@ -1955,16 +1989,16 @@ function buildTrayMenu() {
     },
     updateReady
       ? {
-          label: `Restart to update to ${updateReady}`,
+          label: ui(`Restart to update to ${updateReady}`, `重启并更新至 ${updateReady}`),
           click: installUpdateAndRestart
         }
       : {
-          label: 'Check for updates…',
+          label: ui('Check for updates…', '检查更新…'),
           enabled: canAutoUpdate(),
           click: () => checkForUpdates({ interactive: true })
         },
     { type: 'separator' },
-    { label: chineseUI() ? '退出桌宠' : 'Quit', click: () => app.quit() }
+    { label: ui('Quit', '退出桌宠'), click: () => app.quit() }
   ]);
   tray.setContextMenu(menu);
 }
@@ -1981,7 +2015,7 @@ function createTray() {
       'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABVUlEQVR42u2WW2oCMRSG3Y876A4sRRQRUUREEVGKdAGlVfGKN9RKt3SgrffbeKndyREHR8KQqGcmeSjMD9/L5M/ke0qOy+XEiRMnhLz8fQIDmrisST84dxhA7jBAIvZFnn8/4AxaRN9v6fDsvg/ZfR8lQZPI7HqQ2fVQMvdJpLddSG+7aOYU3ndi97ZEatOB1KaDBryw68TudYGk1oak1kYWXswdYlcskdBakNBaaMDG7X7QMcL2iF2xQHzdhPi6iSy8n5o7xK5YILZqQGzVQBZezB1iVywQXdYhuqwjj1NEa8SuWCCyqEFkUUPFiAXC8yqE51VUjFggNKtAaFZBxVy/C4LTMgSnZVTE7ZswMClBYFJCRdz3HvjHRfCPiygZ2ovoGxXANyqgJKzNBN5hHrzDPNrE3mT09PMOZ5CIvk/aXPj4/QYMKODSUT4he75egeXfjvpHnqBF6IJZYSAAAAAASUVORK5CYII='
   });
   tray = new Tray(icon);
-  tray.setToolTip(store.get('name') ? `${store.get('name')} — Desktop Pet` : 'Desktop Pet');
+  tray.setToolTip(store.get('name') ? `${store.get('name')} — ${ui('Desktop Pet', '桌面宠物')}` : ui('Desktop Pet', '桌面宠物'));
   buildTrayMenu();
 }
 
@@ -2002,7 +2036,7 @@ if (!app.requestSingleInstanceLock()) {
     store = createStore(app);
     // Focus timers are not resumed across process restarts.
     store.set('quietFocus', false);
-    installCompanion({ app, ipcMain, dialog, clipboard, nativeImage, BrowserWindow, screen, store, sessions, openConfirms,
+    installCompanion({ ui, app, ipcMain, dialog, clipboard, nativeImage, BrowserWindow, screen, store, sessions, openConfirms,
       getWindow: () => win, getStatsWindow: () => statsWin, activityReport, settingsPayload,
       pushSettings, pushSprite, pushActivity, applyScale, savePosition, buildTrayMenu,
       acknowledgeConfirm, openLinkSafely, inQuietHours, getDiagnostics: () => diagnostics,
@@ -2118,10 +2152,10 @@ if (!app.requestSingleInstanceLock()) {
         onFatal: (err) => {
           serverError = err.message;
           if (tray) {
-            tray.setToolTip(`Desktop Pet — offline (${err.message})`);
+            tray.setToolTip(ui(`Desktop Pet — offline (${err.message})`, `桌面宠物离线（${err.message}）`));
             buildTrayMenu();
           }
-          notice("can't listen for AI events — see the tray 😞");
+          notice(ui("can't listen for AI events — see the tray 😞", '无法接收助手消息，请查看桌宠菜单 😞'));
         }
       }
     );

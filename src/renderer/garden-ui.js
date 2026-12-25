@@ -2,7 +2,7 @@
 
 const pocket = (() => {
   const byId = id => document.getElementById(id);
-  const zh = navigator.language.startsWith('zh');
+  const { zh } = activityLocale;
   document.documentElement.lang = zh ? 'zh-CN' : 'en';
   const t = (en, cn) => zh ? cn : en;
   const tabs = [...document.querySelectorAll('nav button')];
@@ -72,11 +72,11 @@ const pocket = (() => {
       const result = await window.statsAPI.action(action);
       if (!result.ok) report(zh && action.type === 'toy'
         ? '等我空闲再玩吧。请先关闭免打扰和减少动态效果。'
-        : result.error || 'Please try again');
+        : t(result.error || 'Please try again', '操作失败，请稍后重试。'));
       else if (action.type === 'treat') report(result.message?.includes('+3') ? t('A happy nibble!  +3 affection','吃得好开心！亲密度 +3') : t('Still chewing…','还没吃完呢…'));
       else if (action.type === 'pet') report(t('A little pat for a little friend.','轻轻摸了摸小伙伴。'));
       if (action.type !== 'settings') window.dispatchEvent(new Event('care-refresh'));
-    } catch (e) { report(e.message); }
+    } catch (e) { report(t(e.message, '暂时无法操作，请稍后重试。')); }
     finally { button.disabled = false; }
   }
   byId('customize').onclick = e => act(e.currentTarget, { type: 'settings' });

@@ -161,7 +161,7 @@ app.whenReady().then(async () => {
     await pause(1000);
     assert.equal(chosen, 'puppy');
     assert(await settings.webContents.executeJavaScript("document.getElementById('model-preview').classList.contains('skin-puppy') && document.getElementById('model-preview').dataset.modelStatus === 'ready'"));
-    await settings.webContents.executeJavaScript("document.querySelector('#swatches [aria-label=pink]').click(); [...document.querySelectorAll('#cosmetics .chip')].find(e => e.dataset.cosmetic === 'bowtie').click()");
+    await settings.webContents.executeJavaScript("document.querySelector('#swatches [data-color=pink]').click(); [...document.querySelectorAll('#cosmetics .chip')].find(e => e.dataset.cosmetic === 'bowtie').click()");
     await pause(250);
     assert(await settings.webContents.executeJavaScript("document.getElementById('model-preview').classList.contains('cosmetic-bowtie') && getComputedStyle(document.getElementById('model-preview')).getPropertyValue('--model-fur').trim() === '#ffc2d6'"));
     assert(await settings.webContents.executeJavaScript("[...document.querySelectorAll('#cosmetics .chip')].find(e => e.dataset.cosmetic === 'crown').getAttribute('aria-disabled') === 'true'"));

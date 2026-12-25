@@ -257,6 +257,26 @@ require(path.resolve('src/main.js'));
   ok('right-click play menu offers tricks', playLabels.includes('💃 Dance'), playLabels.join(' | '));
   ok('play menu reaches Settings', playLabels.includes('Settings…'));
 
+  // Chromium's locale can differ from macOS. Both menus must use the OS preference.
+  electron.app.getPreferredSystemLanguages = () => ['zh-Hans-CN', 'en-US'];
+  electron.app.getLocale = () => 'en-US';
+  trayItem('Mute sounds').click();
+  ipcListeners.get('pet-menu')();
+  const zhPlay = popupTemplate.map(i => i.label).filter(Boolean);
+  const zhTricks = trayItem('表演动作')?.submenu || [];
+  ok('Chinese right-click menu includes every translated trick', zhTricks.length === 11 &&
+    zhTricks.every(i => zhPlay.includes(i.label)) && zhPlay.includes('💃 跳舞') &&
+    zhPlay.includes('设置…') && zhPlay.includes('开始专注') && !/[a-z]/i.test(zhPlay.join('')));
+  const zhLabels = trayTemplate.flatMap(i => [i.label, ...(i.submenu || []).map(j => j.label)]).filter(Boolean);
+  ok('tray and child menus use Chinese', ['退出桌宠', '静音', '自主漫步', '放大', '最近记录', '今日统计']
+    .every(label => zhLabels.includes(label)) &&
+    zhLabels.some(label => label.startsWith('免打扰时段（23:30–06:45）')) &&
+    zhLabels.some(label => label.includes('refactor finished')) &&
+    !/Activity|Quiet hours|Tricks|Settings|Launch at login|listening on|ago/.test(zhLabels.join(' ')), zhLabels.join(' | '));
+  delete electron.app.getPreferredSystemLanguages;
+  trayItem('静音').click();
+  delete electron.app.getLocale;
+
   // --- sprite handlers ---
   const pick = await ipcHandlers.get('settings:pickSprite')();
   ok('cancelled sprite pick reports not-ok', pick.ok === false);

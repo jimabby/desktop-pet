@@ -9,39 +9,42 @@ const lifetimeEl = $('lifetime');
 const previewBlob = $('preview-blob');
 const previewName = $('preview-name');
 
+const zh = (new URLSearchParams(location.search).get('lang') || navigator.language).startsWith('zh');
+const settingsText = (en, cn) => zh ? cn : en;
+document.documentElement.lang = zh ? 'zh-CN' : 'en';
+if (zh) {
+  for (const el of document.querySelectorAll('[data-zh]')) el.textContent = el.dataset.zh;
+  nameInput.placeholder = '例如，糯米';
+  $('token').placeholder = '（无）';
+  $('spriteCanvas').setAttribute('aria-label', '自定义动画预览');
+}
+const defaultHints = Object.fromEntries(
+  ['model-hint', 'tokenHint', 'ctxMaxHint', 'spriteStatus', 'preview-name'].map(id => [id, $(id).textContent])
+);
+const previewError = settingsText(
+  'Could not load the 3D preview. Try reopening Settings or choose Little Sprout.',
+  '立体预览加载失败。请重新打开设置，或选择小豆芽。'
+);
 $('model-preview').addEventListener('model-error', () => {
-  $('model-hint').textContent = '3D preview could not load. The drawn pet is still available; try reopening Settings.';
+  $('model-hint').textContent = previewError;
 });
 
-const zh = navigator.language.startsWith('zh');
-if (zh) {
-  document.documentElement.lang = 'zh-CN';
-  const labels = new Map(Object.entries({
-    'Pet settings':'桌宠设置', 'Name':'名字', 'Color':'颜色', 'Appearance':'外观', 'Skin':'伙伴', 'Cosmetic':'装扮',
-    'Behavior':'互动', 'Sound effects':'音效', 'Low-power animation':'省电动画', 'Use low power on battery':'使用电池时自动省电',
-    'Lower idle frame rate, still sleeping poses, and no spontaneous wandering.':'降低待机帧率，睡觉时保持静止，关闭自主漫步。',
-    'Time-of-day tint':'随时间改变色调', 'Wander on its own':'自主漫步', 'Throw physics':'抛掷和弹跳',
-    'Notify when hidden':'隐藏时发送通知', 'Quiet hours':'免打扰时间', 'Do not disturb':'免打扰', 'From':'从', 'To':'至',
-    'Focus (Pomodoro)':'番茄钟', 'Work (min)':'专注（分钟）', 'Break (min)':'休息（分钟）', 'Advanced':'高级设置',
-    'Show/hide shortcut':'显示或隐藏快捷键', 'Answer-confirm shortcut':'查看等待确认的任务', 'Control-server token':'本地控制令牌',
-    'Regenerate':'重新生成', 'Connection':'连接', 'Check for updates on launch':'启动时检查更新',
-    'Sprite art':'自定义动画', 'Choose image…':'选择图片…', 'Use drawn pet':'使用内置形象',
-    'Columns':'列数', 'Rows':'行数', 'Preview mood':'预览心情', 'Done':'完成',
-    'Install Claude Code hooks…':'安装 Claude Code 钩子…'
-  }));
-  for (const el of document.querySelectorAll('h1,h2,label,.toggle span,button,.hint')) {
-    const first = el.firstChild;
-    if (first?.nodeType === Node.TEXT_NODE && labels.has(first.data.trim())) first.data = labels.get(first.data.trim());
-  }
-  nameInput.placeholder = '比如，糯米';
-}
+const COLOR_LABELS = zh ? {
+  natural: '原色', peach: '蜜桃色', cream: '奶油色', cocoa: '可可色', green: '绿色',
+  blue: '蓝色', pink: '粉色', purple: '紫色', yellow: '黄色', gray: '灰色'
+} : {
+  natural: 'Natural', peach: 'Peach', cream: 'Cream', cocoa: 'Cocoa', green: 'Green',
+  blue: 'Blue', pink: 'Pink', purple: 'Purple', yellow: 'Yellow', gray: 'Gray'
+};
 let cfg = {};
 let palette = {};
 let selectedColor = 'green';
 let selectedSkin = 'slime';
 let selectedCosmetic = 'none';
 
-const SKIN_LABELS = zh ? { slime:'小豆芽', kitten:'3D 小猫', puppy:'3D 小狗' } : { slime: 'Slime', kitten: 'Kitten 3D · 小猫', puppy: 'Puppy 3D · 小狗' };
+const SKIN_LABELS = zh
+  ? { slime: '小豆芽', kitten: '立体小猫', puppy: '立体小狗' }
+  : { slime: 'Little Sprout', kitten: 'Kitten 3D', puppy: 'Puppy 3D' };
 const COSMETIC_LABELS = zh ? {
   none: '无', glasses:'眼镜', scarf:'围巾', headphones:'耳机', crown:'王冠', bowtie:'领结', flower:'花朵', cap:'帽子'
 } : {
@@ -80,12 +83,14 @@ function renderPreview() {
     previewBlob.classList.toggle('cosmetic-' + cosmetic, selectedCosmetic === cosmetic);
   }
   for (const skin of ['kitten', 'puppy']) modelPreview.classList.toggle('skin-' + skin, selectedSkin === skin);
-  $('model-hint').textContent = ['kitten', 'puppy'].includes(selectedSkin)
-    ? 'Colors tint the fur; Natural restores the original coat. Accessories follow the character as it moves. Custom sprite art overrides the desktop character.'
-    : 'Kitten 3D / Puppy 3D: articulated Blender characters with moving ears, paws and tails.';
-  if (zh) $('model-hint').textContent = selectedSkin === 'slime'
-    ? '也可以试试会摇尾巴的 3D 猫狗。' : '颜色会改变毛色。选择原色恢复默认外观，自定义动画会覆盖桌宠形象。';
-  previewName.textContent = nameInput.value.trim() || (zh ? '我的小伙伴' : 'your companion');
+  const animal = selectedSkin === 'kitten' || selectedSkin === 'puppy';
+  $('model-hint').textContent = !animal ? defaultHints['model-hint']
+    : modelPreview.dataset.modelStatus === 'unavailable' ? previewError
+    : settingsText(
+      'Choose a fur color or select Natural for the original coat. Accessories move with your pet. Custom animations replace its appearance on the desktop.',
+      '选一种毛色，或选“原色”恢复默认毛色。装扮会跟着小伙伴一起动。启用自定义动画后，桌面上会显示你的动画。'
+    );
+  previewName.textContent = nameInput.value.trim() || defaultHints['preview-name'];
 }
 
 function renderSwatches() {
@@ -94,8 +99,9 @@ function renderSwatches() {
     const sw = document.createElement('div');
     sw.className = 'swatch' + (key === selectedColor ? ' selected' : '');
     sw.style.background = blobGradient(stops);
-    sw.title = zh && key === 'natural' ? '原色' : key;
-    sw.setAttribute('aria-label', key);
+    sw.dataset.color = key;
+    sw.title = COLOR_LABELS[key] || key;
+    sw.setAttribute('aria-label', sw.title);
     makePressable(sw, () => {
       selectedColor = key;
       renderSwatches();
@@ -140,9 +146,8 @@ function renderCosmetics() {
       const lock = document.createElement('span');
       lock.className = 'lock';
       const flowers = cfg.bloomUnlocks?.[key];
-      lock.textContent = `🔒 ${unlocks[key]} tasks` +
-        (flowers ? ` or ${flowers} bloom${flowers === 1 ? '' : 's'}` : '');
-      if (zh) lock.textContent = '🔒 '+unlocks[key]+' 个任务'+(flowers ? ' 或 '+flowers+' 朵花' : '');
+      lock.textContent = '🔒 ' + taskCount(unlocks[key]) +
+        (flowers ? settingsText(' or ', ' 或 ') + bloomCount(flowers) : '');
       chip.appendChild(lock);
     }
     makePressable(chip, () => {
@@ -154,7 +159,15 @@ function renderCosmetics() {
     }, { disabled: !isUnlocked, selected: key === selectedCosmetic });
     cosmeticsEl.appendChild(chip);
   });
-  lifetimeEl.textContent = zh ? ' · '+(cfg.lifetimeTasks || 0)+' 个任务 · '+(cfg.blooms || 0)+' 朵花' : `· ${cfg.lifetimeTasks || 0} tasks · ${cfg.blooms || 0} flowers`;
+  lifetimeEl.textContent = '· ' + taskCount(cfg.lifetimeTasks || 0) + ' · ' + bloomCount(cfg.blooms || 0);
+}
+
+function taskCount(n) {
+  return n + settingsText(n === 1 ? ' task' : ' tasks', ' 个任务');
+}
+
+function bloomCount(n) {
+  return n + settingsText(n === 1 ? ' flower' : ' flowers', ' 朵花');
 }
 
 // Each control saves only its own value. Sending the whole form would let a
@@ -195,19 +208,50 @@ function renderSprite(sprite) {
   $('spriteClear').disabled = !has;
   window.dispatchEvent(new CustomEvent('sprite-metadata', {detail:sprite}));
   if (has) {
-    $('spriteStatus').textContent = `Using ${sprite.name} — ${sprite.cols}×${sprite.rows} @ ${sprite.fps} fps.`;
+    const name = sprite.name && sprite.name !== 'sprite sheet'
+      ? sprite.name : settingsText('Sprite sheet', '自定义动画');
+    $('spriteStatus').textContent = settingsText(
+      `Using ${name} · ${sprite.cols} × ${sprite.rows} · ${sprite.fps} fps`,
+      `正在使用 ${name} · ${sprite.cols} 列 × ${sprite.rows} 行 · 每秒 ${sprite.fps} 帧`
+    );
     $('spriteCols').value = sprite.cols;
     $('spriteRows').value = sprite.rows;
     $('spriteFps').value = sprite.fps;
   } else {
-    $('spriteStatus').textContent = 'Using the built-in drawn pet.';
+    $('spriteStatus').textContent = defaultHints.spriteStatus;
   }
 }
 
+// IPC and filesystem errors may contain system-language prose or private paths.
+// Keep the actionable part in the same language as the settings window.
+function fileError(error, fallback) {
+  const message = String(error?.message || error || '');
+  if (/EACCES|EPERM|EROFS/.test(message))
+    return settingsText('Check the file and folder permissions.', '请检查文件和文件夹的读写权限。');
+  if (/ENOSPC/.test(message)) return settingsText('Free up some disk space and try again.', '请腾出磁盘空间后重试。');
+  if (/ENOENT/.test(message)) return settingsText('The file or folder was not found.', '找不到文件或文件夹。');
+  if (/unsupported image type/i.test(message))
+    return settingsText('Choose a PNG, GIF or WebP image.', '请选择 PNG、GIF 或 WebP 图片。');
+  if (/larger than 4 MB/i.test(message)) return settingsText('Choose an image up to 4 MB.', '请选择不超过 4 MB 的图片。');
+  if (/could not be decoded/i.test(message))
+    return settingsText('The image could not be decoded. Try a different file.', '无法解码这张图片，请换一张。');
+  if (/couldn't read|JSON/i.test(message))
+    return settingsText('Check that ~/.claude/settings.json is readable and contains valid JSON.',
+      '请检查 ~/.claude/settings.json 是否可读，以及文件格式是否正确。');
+  return fallback;
+}
+
 $('spritePick').addEventListener('click', async () => {
-  const res = await window.settingsAPI.pickSprite();
-  if (res && res.ok) renderSprite(res.sprite);
-  else if (res && res.error) $('spriteStatus').textContent = `Couldn't use that file: ${res.error}`;
+  const failed = error => {
+    $('spriteStatus').textContent = fileError(error, settingsText(
+      'Could not import this image. Try choosing another file.', '无法导入这张图片，请换一个文件。'
+    ));
+  };
+  try {
+    const res = await window.settingsAPI.pickSprite();
+    if (res?.ok) renderSprite(res.sprite);
+    else if (res?.error) failed(res.error);
+  } catch (error) { failed(error); }
 });
 
 $('spriteClear').addEventListener('click', () => {
@@ -229,34 +273,74 @@ Object.entries(FIELD_SAVERS).forEach(([id, fields]) =>
       // Refused by main; put the real one back rather than show a blank.
       $('token').value = cfg.token || '';
       $('tokenHint').classList.add('warn');
+      $('tokenHint').textContent = settingsText(
+        'The token cannot be empty. Your previous token is still in use.',
+        '令牌不能为空，已恢复原来的令牌。'
+      );
       return;
+    }
+    if (id === 'token') {
+      $('tokenHint').classList.remove('warn');
+      $('tokenHint').textContent = defaultHints.tokenHint;
     }
     save(fields());
   })
 );
 
 $('regenToken').addEventListener('click', async () => {
-  const token = await window.settingsAPI.regenToken();
-  cfg.token = token;
-  $('token').value = token;
-  $('tokenHint').classList.remove('warn');
-  $('tokenHint').textContent =
-    'New token saved. The Claude Code hook picks it up automatically; update the userscript if you use it.';
+  try {
+    const token = await window.settingsAPI.regenToken();
+    cfg.token = token;
+    $('token').value = token;
+    $('tokenHint').classList.remove('warn');
+    $('tokenHint').textContent = settingsText(
+      'New token saved. The Claude Code hook picks it up automatically. Update the browser userscript if you use it.',
+      '新令牌已保存。Claude Code 钩子会自动读取。若使用浏览器用户脚本，请同步更新其中的令牌。'
+    );
+  } catch {
+    $('tokenHint').classList.add('warn');
+    $('tokenHint').textContent = settingsText('Could not regenerate the token. Please try again.', '无法重新生成令牌，请重试。');
+  }
 });
 
 $('installHooks').addEventListener('click', async () => {
+  const status = $('hooksStatus');
   $('installHooks').disabled = true;
-  const res = await window.settingsAPI.installHooks();
-  $('installHooks').disabled = false;
-  if (res.ok) {
+  try {
+    const res = await window.settingsAPI.installHooks();
+    if (res.cancelled) return;
+    if (!res.ok) throw new Error(res.error);
     cfg.hooksInstalled = true;
-    $('hooksStatus').textContent = res.changed
-      ? `Installed into ${res.file} (previous version saved as settings.json.pet-backup). New Claude Code sessions will drive the pet.`
-      : 'Already installed — nothing to change.';
-  } else if (!res.cancelled) {
-    $('hooksStatus').textContent = `Couldn't install: ${res.error}`;
+    status.textContent = res.changed
+      ? settingsText(
+        `Installed in ${res.file}. New Claude Code sessions will connect to your pet.`,
+        `已安装到 ${res.file}。新开的 Claude Code 会话将自动连接桌宠。`
+      )
+      : settingsText('Already installed. No changes needed.', '已经安装，无需更改。');
+  } catch (error) {
+    status.textContent = settingsText('Installation failed. ', '安装失败。') +
+      fileError(error, settingsText('Check the Claude Code settings and try again.', '请检查 Claude Code 设置后重试。'));
+  } finally {
+    $('installHooks').disabled = false;
   }
 });
+
+function shortcutError(error) {
+  const key = String(error).match(/^(.+) is already used by another app$/);
+  if (key) return settingsText(`${key[1]} is already in use. Choose another shortcut.`, `${key[1]} 已被其他应用占用，请换一组快捷键。`);
+  const invalid = String(error).match(/^"(.+)" isn't a valid shortcut$/);
+  if (invalid) return settingsText(`“${invalid[1]}” is not a valid shortcut. Try another combination.`, `“${invalid[1]}”不是有效的快捷键，请换一组按键。`);
+  return settingsText('Could not register this shortcut. Try another combination.', '无法注册这组快捷键，请换一组按键。');
+}
+
+function serverStatus(error, port) {
+  if (!error && !port) return settingsText('Waiting for a local connection…', '等待本地连接…');
+  if (!error) return settingsText(`Listening on 127.0.0.1:${port}.`, `正在监听 127.0.0.1:${port}。`);
+  const ports = String(error).match(/^ports (\d+-\d+) are all in use$/);
+  if (ports) return settingsText(`Offline. Ports ${ports[1]} are all in use.`, `离线。端口 ${ports[1]} 均被占用。`);
+  if (/EACCES|EPERM/.test(error)) return settingsText('Offline. Permission to open the port was denied.', '离线。没有权限打开本地端口。');
+  return settingsText('Offline. Could not start the local server. Try restarting the pet.', '离线。无法启动本地服务，请尝试重启桌宠。');
+}
 
 $('done').addEventListener('click', () => window.settingsAPI.close());
 
@@ -264,6 +348,7 @@ $('done').addEventListener('click', () => window.settingsAPI.close());
 // change elsewhere; a text field being edited is left alone so live updates
 // never yank the caret out from under you.
 function applyConfig(next) {
+  $('settingsError').hidden = true;
   const focused = document.activeElement;
   const focusGroup = focused?.parentElement?.id;
   const focusIndex = ['swatches','skins','cosmetics'].includes(focusGroup) ? [...focused.parentElement.children].indexOf(focused) : -1;
@@ -292,7 +377,10 @@ function applyConfig(next) {
   setValue($('token'), cfg.token || '');
   $('token').disabled = !!cfg.tokenLocked;
   $('regenToken').disabled = !!cfg.tokenLocked;
-  if (cfg.tokenLocked) $('tokenHint').textContent = 'Overridden by PET_TOKEN. Change the environment and restart to edit it.';
+  if (cfg.tokenLocked) $('tokenHint').textContent = settingsText(
+    'Set by PET_TOKEN. Change the environment variable and restart to edit it.',
+    '当前令牌由环境变量 PET_TOKEN 指定。修改变量后请重启桌宠。'
+  );
   setValue($('focusWork'), (cfg.focus && cfg.focus.work) || 25);
   setValue($('focusBreak'), (cfg.focus && cfg.focus.break) || 5);
 
@@ -306,30 +394,31 @@ function applyConfig(next) {
   for (const id of ['hotkey', 'confirmHotkey']) {
     const hint = $(id + 'Hint');
     if (!hint.dataset.base) hint.dataset.base = hint.textContent;
-    hint.textContent = errors[id] ? `⚠️ ${errors[id]} — pick another.` : hint.dataset.base;
+    hint.textContent = errors[id] ? '⚠️ ' + shortcutError(errors[id]) : hint.dataset.base;
     hint.classList.toggle('warn', !!errors[id]);
   }
 
   // PET_CTX_MAX in the environment overrides whatever is saved here, so say so
   // rather than letting the field look editable but have no effect.
-  if (cfg.ctxMaxLocked) {
-    $('ctxMax').disabled = true;
-    $('ctxMaxHint').textContent = 'Overridden by the PET_CTX_MAX environment variable.';
-  }
+  $('ctxMax').disabled = !!cfg.ctxMaxLocked;
+  $('ctxMaxHint').textContent = cfg.ctxMaxLocked
+    ? settingsText('Set by the PET_CTX_MAX environment variable.', '上限已由环境变量 PET_CTX_MAX 指定。')
+    : defaultHints.ctxMaxHint;
 
-  $('serverStatus').textContent = cfg.serverError
-    ? `⚠️ offline — ${cfg.serverError}`
-    : `Listening on 127.0.0.1:${cfg.port}.`;
-
-  if (!cfg.canAutoUpdate) {
-    $('autoUpdate').disabled = true;
-    $('autoUpdate').checked = false;
-    $('autoUpdateHint').textContent = 'Automatic updates are disabled in preview and development builds.';
-  }
+  $('serverStatus').textContent = serverStatus(cfg.serverError, cfg.port);
+  $('autoUpdate').disabled = !cfg.canAutoUpdate;
+  if (!cfg.canAutoUpdate) $('autoUpdate').checked = false;
+  $('autoUpdateHint').textContent = cfg.canAutoUpdate ? '' : settingsText(
+    'Automatic updates are disabled in preview and development builds.',
+    '预览版和开发版不支持自动更新。'
+  );
 
   $('hooksStatus').textContent = cfg.hooksInstalled
-    ? '✓ Installed in ~/.claude/settings.json.'
-    : `Adds the pet to ~/.claude/settings.json (backed up first), running ${cfg.hooksPath}. Needs Node.js.`;
+    ? settingsText('✓ Installed in ~/.claude/settings.json.', '✓ 已安装到 ~/.claude/settings.json。')
+    : settingsText(
+      `Backs up ~/.claude/settings.json before adding the pet. Requires Node.js. Script location: ${cfg.hooksPath || 'pet-notify.js'}`,
+      `安装前会备份 ~/.claude/settings.json。需要安装 Node.js。脚本位置：${cfg.hooksPath || 'pet-notify.js'}`
+    );
 
   if (JSON.stringify(cfg.sprite) !== JSON.stringify(window.savedSpriteMetadata)) {
     window.savedSpriteMetadata = cfg.sprite; renderSprite(cfg.sprite);
@@ -344,5 +433,11 @@ function applyConfig(next) {
 window.settingsAPI.onChanged(applyConfig);
 
 (async () => {
-  applyConfig(await window.settingsAPI.get());
+  try { applyConfig(await window.settingsAPI.get()); }
+  catch {
+    $('settingsError').textContent = settingsText(
+      'Could not load your settings. Close this window and try again.', '设置加载失败，请关闭窗口后重试。'
+    );
+    $('settingsError').hidden = false;
+  }
 })();
