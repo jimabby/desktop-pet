@@ -208,11 +208,7 @@ function installCompanion(c) {
     const points = store.get('affection') || 0;
     return {
       focusRecaps: store.get('focusRecaps') || [],
-      sessions: c.sessions
-        .list()
-        .map((s) => ({ ...s, prompt: c.openConfirms.get(s.key) || null })),
-      // Some prompts can outlive the active lease; keep every one in the inbox.
-      prompts: [...c.openConfirms].map(([key, v]) => ({ key, ...v })),
+      ...c.tasks.snapshot(),
       diagnostics: {
         ...c.getDiagnostics(),
         port: c.getPort(),
@@ -276,6 +272,14 @@ function installCompanion(c) {
   }
   async function action(a) {
     if (!a || typeof a !== 'object') throw new Error('Invalid action');
+    if (a.type === 'setDiscovery') {
+      c.tasks.setDiscovery(a.enabled);
+      return { state: payload() };
+    }
+    if (a.type === 'jumpTask' || a.type === 'open') {
+      const message = await c.tasks.jump(a.key, a.jumpId);
+      return { message, state: payload() };
+    }
     if (a.type === 'endQuiet') {
       store.set('snoozeUntil', 0);
       store.set('quietFocus', false);
@@ -355,13 +359,10 @@ function installCompanion(c) {
         )
       );
     }
-    if (['open', 'ack', 'snoozePrompt', 'dismiss'].includes(a.type)) {
+    if (['ack', 'snoozePrompt', 'dismiss'].includes(a.type)) {
       const prompt = c.openConfirms.get(a.key);
       if (!prompt) throw new Error('This prompt is no longer pending');
-      if (a.type === 'open') {
-        if (!prompt.link || !c.openLinkSafely(prompt.link))
-          throw new Error('This integration did not provide an openable link');
-      }
+      if (a.jumpId != null && a.jumpId !== prompt.jumpId) throw new Error('This prompt is no longer pending');
       c.acknowledgeConfirm(a.key, a.type === 'snoozePrompt' ? 5 * 60000 : 0);
       if (a.type === 'dismiss') {
         c.openConfirms.delete(a.key);
@@ -386,6 +387,7 @@ function installCompanion(c) {
         c.hidePet();
       }
       store.set('presentation', enabled);
+      if (enabled) c.tasks.clear();
       if (!enabled && !store.get('presentationWasHidden')) c.showPet();
       refresh();
     } else if (a.type === 'settings') {
@@ -684,7 +686,7 @@ function installCompanion(c) {
         'pet-activity.csv',
         rows.map((r) => r.map(csvCell).join(',')).join('\r\n')
       );
-    } else if (!['open', 'ack', 'snoozePrompt', 'dismiss'].includes(a.type))
+    } else if (!['ack', 'snoozePrompt', 'dismiss'].includes(a.type))
       throw new Error('Unknown action');
     return { message: 'Saved', state: payload() };
   }

@@ -13,7 +13,8 @@
  *
  * Env:
  *   PET_PORT          (default: the port the app saved, else 7337)
- *   PET_SOURCE        (default "claude")
+ *   PET_SOURCE        (optional; default "claude" for hooks, inferred or "cli" for direct calls)
+ *   PET_PROJECT       (optional display name; defaults to Git root or current folder)
  *   PET_TOKEN         (optional; read from the app's config file when unset)
  *   PET_EDITOR_SCHEME (default "vscode"; e.g. "cursor", "vscode-insiders")
  *   PET_OPEN_URL      (optional; overrides the auto-built editor link entirely)
@@ -32,7 +33,7 @@ let configPath = process.env.PET_CONFIG || '';
 const configIndex = cliArgs.indexOf('--config');
 if (configIndex >= 0) { configPath = cliArgs[configIndex + 1] || ''; cliArgs.splice(configIndex, 2); }
 
-const SOURCE = process.env.PET_SOURCE || 'claude';
+const { detectSource, taskContext } = require('./task-context');
 
 // The pet app saves its settings (token, stress threshold, …) to a JSON file in
 // its userData dir. We read it as a fallback so values set in the GUI reach the
@@ -158,37 +159,6 @@ function pickGerund() {
   return GERUNDS[(Math.random() * GERUNDS.length) | 0] + '…';
 }
 
-// Are we running inside a VSCode-family editor's integrated terminal?
-function inEditor() {
-  return (
-    process.env.TERM_PROGRAM === 'vscode' ||
-    !!process.env.VSCODE_PID ||
-    !!process.env.VSCODE_GIT_IPC_HANDLE ||
-    !!process.env.CURSOR_TRACE_ID
-  );
-}
-
-// Build a deep link that jumps straight back to the confirm prompt: the editor
-// window for the project, or (macOS) the terminal app Claude Code is running
-// in. Returns { link, text }, with an empty link if we can't build one.
-function buildOpenLink(cwd) {
-  if (process.env.PET_OPEN_URL) return { link: process.env.PET_OPEN_URL, text: 'Open →' };
-  if (cwd && inEditor()) {
-    const scheme =
-      process.env.PET_EDITOR_SCHEME ||
-      (process.env.CURSOR_TRACE_ID ? 'cursor' : 'vscode');
-    // vscode://file/<absolute path> opens & focuses that folder's window.
-    return { link: `${scheme}://file${encodeURI(cwd)}`, text: 'Open editor →' };
-  }
-  // The pet only knows how to focus terminals on macOS, and only ones on its
-  // own allowlist — it checks the name again before acting on it.
-  const term = process.env.TERM_PROGRAM;
-  if (process.platform === 'darwin' && term && /^[\w.-]{1,40}$/.test(term)) {
-    return { link: `pet-focus://app/${encodeURIComponent(term)}`, text: 'Open terminal →' };
-  }
-  return { link: '', text: '' };
-}
-
 // Pull the latest context size (in tokens) from a Claude Code transcript. The
 // last assistant message's usage reflects how full the context window is:
 // fresh input + cached input both count toward what the model had to read.
@@ -241,15 +211,20 @@ function contextTokens(transcriptPath) {
   return 0;
 }
 
-// Set from the hook payload; '' for CLI use.
+// Direct CLI calls share a shell. Each wrapper supplies its own session ID.
 let SESSION = process.env.PET_SESSION || `cli-${process.ppid}`;
 let EVENT = process.env.PET_EVENT || '';
 let EVENT_ID = '';
-let PROJECT = '';
+let hookCwd;
 let LEASE = Number(process.env.PET_LEASE_MS) || 0;
 
 function send(state) {
-  const body = JSON.stringify({ source: SOURCE, session: SESSION, event: EVENT, eventId: EVENT_ID, project: PROJECT, leaseMs: LEASE, ...state });
+  const context = taskContext(process.env, moodArg ? process.cwd() : hookCwd);
+  const source = detectSource(process.env, '', [], !moodArg);
+  // A link on a legacy event implies "confirm" to older clients. Be explicit
+  // so normal updates remain normal even when they can jump to a terminal.
+  const event = EVENT || ({ happy: 'done', error: 'error', idle: 'idle', sleeping: 'idle' }[state.mood] || 'busy');
+  const body = JSON.stringify({ source, session: SESSION, event, eventId: EVENT_ID, leaseMs: LEASE, ...context, ...state });
   const headers = {
     'Content-Type': 'application/json',
     'Content-Length': Buffer.byteLength(body)
@@ -312,17 +287,20 @@ if (moodArg) {
       /* ignore malformed hook payloads */
     }
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return;
+    if (!Object.hasOwn(EVENT_MOOD, payload.hook_event_name)) return;
     const state = EVENT_MOOD[payload.hook_event_name];
-    if (!state) return;
-    SESSION = '';
     EVENT = ({SessionStart:'session-start',SessionEnd:'session-end',Stop:'done',UserPromptSubmit:'start',PermissionRequest:'confirm',Notification:'confirm'})[payload.hook_event_name] || 'busy';
-    PROJECT = typeof payload.cwd === 'string' ? path.basename(payload.cwd) : '';
+    hookCwd = payload.cwd;
     // Tool execution may legitimately run for many minutes without another hook.
     LEASE = ['PreToolUse','SubagentStop'].includes(payload.hook_event_name) ? 1800000 : 0;
     if (payload.hook_event_name === 'Stop' && payload.transcript_path) {
       try { EVENT_ID = crypto.createHash('sha256').update(payload.hook_event_name + ':' + readTail(payload.transcript_path)).digest('hex'); } catch {}
     }
-    if (typeof payload.session_id === 'string') SESSION = payload.session_id.slice(0, 80);
+    if (typeof payload.session_id === 'string' && payload.session_id) {
+      SESSION = payload.session_id.slice(0, 80);
+    } else if (!process.env.PET_SESSION && typeof payload.transcript_path === 'string' && payload.transcript_path) {
+      SESSION = 'hook-' + crypto.createHash('sha256').update(payload.transcript_path).digest('hex').slice(0, 24);
+    }
 
     // Notification covers several situations. Only the ones that block on the
     // user deserve the confirm treatment: the idle "waiting for your input"
@@ -340,7 +318,6 @@ if (moodArg) {
       payload.hook_event_name === 'PermissionRequest' ||
       payload.hook_event_name === 'Notification'
     ) {
-      const { link, text: linkText } = buildOpenLink(payload.cwd);
       // Prefer Claude's own message; for a bare permission request, name the
       // tool it wants to run (e.g. "allow Bash?").
       let text = payload.message ? String(payload.message) : '';
@@ -350,8 +327,6 @@ if (moodArg) {
         mood: 'thinking',
         text: String(text).slice(0, 160),
         ttl: state.ttl,
-        link,
-        linkText,
         // Always grab the user's attention for a confirm prompt — the link is a
         // nice-to-have shortcut, not the trigger. (A plain-terminal Claude Code
         // builds no link, but the pet should still bounce + chime.)

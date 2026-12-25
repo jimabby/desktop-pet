@@ -8,8 +8,8 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
-const { execFile } = require('child_process');
-const { startControlServer, ALLOWED_LINK_SCHEMES } = require('./server');
+const { createTaskManager } = require('./task-manager');
+const { startControlServer } = require('./server');
 const { bloomUnlocks, earned, tend } = require('./garden');
 const { createStore } = require('./store');
 const { createSessions, eventOf, keyOf, leaseOf } = require('./sessions');
@@ -665,6 +665,7 @@ function wakeSnoozedConfirms() {
 // one prompt several times (PermissionRequest, then a permission_prompt
 // Notification, then reminders); while one is open, further confirms from the
 // same session are that prompt again, not new ones.
+let tasks;
 const openConfirms = new Map(); // key -> { at, source, session, text, link }
 
 function sourceKey(state) {
@@ -681,13 +682,14 @@ function classify(state) {
   if (kind === 'confirm') {
     const now = Date.now();
     const open = openConfirms.get(key);
-    repeat = !!open;
+    repeat = !!open && open.jumpId === state.jumpId;
     openConfirms.set(key, {
       at: repeat ? open.at : now,
       source: src,
       session: state.session || '',
       text,
-      link: state.link || (repeat ? open.link : ''),
+      project: state.project || '', jumpId: state.jumpId,
+      link: state.link || '', linkText: state.linkText || '',
       acked: repeat ? !!open.acked : false,
       snoozedUntil: repeat ? open.snoozedUntil || 0 : 0
     });
@@ -831,7 +833,7 @@ function notifyWhenHidden(state, info) {
   const important = info.kind === 'confirm' || info.kind === 'error';
   if (!important) return;
 
-  const who = sourceLabel(info.src || state.source);
+  const who = [sourceLabel(info.src || state.source), state.project?.slice(0, 36)].filter(Boolean).join(' · ');
   const text = info.text;
   // A re-announced prompt shouldn't stack up notifications while you're away.
   if (info.repeat) return;
@@ -845,8 +847,8 @@ function notifyWhenHidden(state, info) {
     silent: !!store.get('muted')
   });
   n.on('click', () => {
-    if (state.link && openLinkSafely(state.link)) return;
-    showPet();
+    if (!state.link) return showPet();
+    tasks.jump(info.key, state.jumpId).catch(() => openStats('inbox'));
   });
   n.show();
 }
@@ -859,7 +861,7 @@ function fmtDur(ms) {
   return ui(`${Math.floor(m / 60)}h ${m % 60}m`, `${Math.floor(m / 60)} 小时 ${m % 60} 分钟`);
 }
 
-const SOURCE_NAMES = { claude: 'Claude', chatgpt: 'ChatGPT', gemini: 'Gemini', deepseek: 'DeepSeek' };
+const SOURCE_NAMES = { codex: 'Codex', cursor: 'Cursor', copilot: 'Copilot', aider: 'Aider', claude: 'Claude', chatgpt: 'ChatGPT', gemini: 'Gemini', deepseek: 'DeepSeek' };
 
 function sourceLabel(src) {
   if (src === 'setup-check') return ui(src, '连接测试');
@@ -1010,51 +1012,9 @@ ipcMain.on('resize-step', (_e, direction) => {
 // ---------------------------------------------------------------------------
 // Opening links from the bubble, a notification, or the confirm hotkey.
 // ---------------------------------------------------------------------------
-// Terminal apps a pet-focus://app/<TERM_PROGRAM> link may bring forward. The
-// name comes from the network, so only these exact values are ever acted on.
-const FOCUSABLE_TERMINALS = {
-  'iTerm.app': 'iTerm',
-  Apple_Terminal: 'Terminal',
-  WarpTerminal: 'Warp',
-  ghostty: 'Ghostty',
-  WezTerm: 'WezTerm',
-  Hyper: 'Hyper',
-  Tabby: 'Tabby',
-  kitty: 'kitty',
-  alacritty: 'Alacritty'
-};
-
-// Open a link if its scheme is allowed. Returns true when something was opened.
-function openLinkSafely(url) {
-  if (typeof url !== 'string') return false;
-  let u;
-  try {
-    u = new URL(url);
-  } catch {
-    return false;
-  }
-  if (!ALLOWED_LINK_SCHEMES.has(u.protocol)) return false;
-  if (u.protocol === 'pet-focus:') {
-    let term = '';
-    try {
-      term = decodeURIComponent(u.pathname.replace(/^\//, ''));
-    } catch {
-      return false;
-    }
-    const known = u.hostname === 'app' && Object.prototype.hasOwnProperty.call(FOCUSABLE_TERMINALS, term);
-    if (!known || process.platform !== 'darwin') return false;
-    execFile('open', ['-a', FOCUSABLE_TERMINALS[term]], (err) => {
-      if (err) console.error('[pet] could not focus terminal:', err.message);
-    });
-    return true;
-  }
-  shell.openExternal(url).catch(err => console.error('[pet] cannot open link:', err.message));
-  return true;
-}
-
-// The bubble's link (e.g. "jump back to the editor to confirm").
-ipcMain.on('open-link', (_e, url) => {
-  openLinkSafely(url);
+ipcMain.handle('task:jump', async (_e, key, expected) => {
+  try { return { ok: true, message: await tasks.jump(key, expected) }; }
+  catch (err) { return { ok: false, error: err.message }; }
 });
 
 ipcMain.on('drag-end', () => {
@@ -1139,6 +1099,7 @@ function trickMenuItems() {
 function showPetMenu() {
   if (!win || win.isDestroyed()) return;
   Menu.buildFromTemplate([
+    { label: ui('AI tasks…', '助手任务…'), click: () => openStats('inbox') },
     { label: ui('Companion center…', '小花园 · 伙伴中心…'), click: () => openStats() },
     { type: 'separator' },
     ...trickMenuItems(),
@@ -1281,8 +1242,12 @@ function answerLatestConfirm() {
   }
   // Stays in the map (marked) so a re-announcement still counts as the same
   // prompt rather than a new one.
-  acknowledgeConfirm(latest.key);
-  if (!(latest.c.link && openLinkSafely(latest.c.link))) showPet();
+  if (!latest.c.link) {
+    acknowledgeConfirm(latest.key);
+    showPet();
+    return;
+  }
+  tasks.jump(latest.key, latest.c.jumpId).catch(() => openStats('inbox'));
 }
 
 // ---------------------------------------------------------------------------
@@ -1367,7 +1332,7 @@ function installUpdateAndRestart() {
 // shown as an actual chart instead of a line of text in a tray submenu.
 // ---------------------------------------------------------------------------
 function openStats(page = 'garden') {
-  if (page !== 'activity') page = 'garden';
+  if (!['activity', 'inbox'].includes(page)) page = 'garden';
   if (statsWin && !statsWin.isDestroyed()) {
     statsWin.show();
     statsWin.focus();
@@ -1893,6 +1858,7 @@ function buildTrayMenu() {
           enabled: false
         },
     { type: 'separator' },
+    { label: ui('AI tasks…', '助手任务…'), click: () => openStats('inbox') },
     { label: ui('Companion center…', '小花园 · 伙伴中心…'), click: () => openStats() },
     { label: store.get('presentation') ? (ui('Hidden for presentation', '演示模式已隐藏桌宠')) : visible ? ui('Hide pet', '隐藏桌宠') : ui('Show pet', '显示桌宠'),
       enabled: !store.get('presentation'), click: togglePetVisible },
@@ -2036,10 +2002,11 @@ if (!app.requestSingleInstanceLock()) {
     store = createStore(app);
     // Focus timers are not resumed across process restarts.
     store.set('quietFocus', false);
-    installCompanion({ ui, app, ipcMain, dialog, clipboard, nativeImage, BrowserWindow, screen, store, sessions, openConfirms,
+    tasks = createTaskManager({ store, sessions, openConfirms, acknowledgeConfirm, shell, ui, changed: pushActivity });
+    installCompanion({ tasks, ui, app, ipcMain, dialog, clipboard, nativeImage, BrowserWindow, screen, store, sessions, openConfirms,
       getWindow: () => win, getStatsWindow: () => statsWin, activityReport, settingsPayload,
       pushSettings, pushSprite, pushActivity, applyScale, savePosition, buildTrayMenu,
-      acknowledgeConfirm, openLinkSafely, inQuietHours, getDiagnostics: () => diagnostics,
+      acknowledgeConfirm, inQuietHours, getDiagnostics: () => diagnostics,
       effectiveToken, getPort: () => serverPort, stopFocus, isFocusing: () => !!focusState,
       showPet, hidePet: () => { if (win && win.isVisible()) togglePetVisible(); },
       notice, doTrick, clampToScreen, registerHotkeys, recordCare, openSettings, unlockedCosmetics,
@@ -2116,10 +2083,22 @@ if (!app.requestSingleInstanceLock()) {
       PET_PORT,
       (state) => {
         if (state.event === 'session-end' || state.event === 'idle') state.mood = 'idle';
-        if (eventOf(state) === 'confirm') state.attention = true;
+        state.event = eventOf(state);
+        if (state.event === 'confirm') state.attention = true;
+        if (state.mood === 'idle') state.mood = ({
+          confirm:'thinking', start:'working', busy:'working', done:'happy', error:'error'
+        })[state.event] || 'idle';
         diagnostics.lastEvent = { at: Date.now(), source: state.source, session: state.session, event: eventOf(state), eventId: state.eventId };
         const accepted = sessions.accept(state);
         if (accepted.duplicate) return;
+        const session = sessions.get(accepted.key);
+        if (session) {
+          state.project = session.project;
+          state.jumpId = session.jumpId;
+          const target = tasks.describe(session);
+          state.link = target.canJump ? session.link : '';
+          state.linkText = target.jumpLabel;
+        }
         const info = classify(state);
         notifyWhenHidden(state, info);
         recordStat(state, info);

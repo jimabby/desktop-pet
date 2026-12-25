@@ -17,6 +17,7 @@ function createStore(app) {
     focusRecaps: [],
     snoozeUntil: 0,
     quietFocus: false,
+    discoverTools: false,
     presentation: false,
     presentationWasHidden: false,
     perch: false,

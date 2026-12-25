@@ -14,7 +14,7 @@ contextBridge.exposeInMainWorld('petAPI', {
   resizeStep: (direction) => ipcRenderer.send('resize-step', direction),
 
   // Open a link from the bubble (e.g. jump back to the editor to confirm).
-  openLink: (url) => ipcRenderer.send('open-link', url),
+  jumpTask: (key, jumpId) => ipcRenderer.invoke('task:jump', key, jumpId),
 
   // Open the Settings window.
   openSettings: () => ipcRenderer.send('open-settings'),

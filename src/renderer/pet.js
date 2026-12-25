@@ -562,14 +562,16 @@ function stopConfirmNudge({ restore = true } = {}) {
 
 // Open the pending link. Only ever called from a deliberate click on the
 // bubble's link element — never from a poke or any other incidental gesture.
-function openPendingLink() {
-  if (!pendingLink) return false;
-  window.petAPI.acknowledge(confirmInfo.key);
-  window.petAPI.openLink(pendingLink);
-  pendingLink = '';
-  bubbleLink.classList.add('hidden');
-  answeredConfirm(confirmInfo.key);
-  return true;
+async function openPendingLink() {
+  if (!pendingLink) return;
+  const { key, jumpId, linkText } = confirmInfo;
+  const link = pendingLink;
+  const result = await window.petAPI.jumpTask(key, jumpId);
+  // Main broadcasts confirm-ack only after a successful jump. A new request
+  // may have arrived before the OS completed the switch.
+  if (confirmInfo.key !== key || confirmInfo.jumpId !== jumpId || pendingLink !== link) return;
+  if (!result.ok) say(result.error, 12000, link, linkText);
+  else if (!pendingConfirms.has(key)) say('');
 }
 
 // The confirm on screen (or the one main says the hotkey answered) is being
@@ -713,7 +715,7 @@ window.petAPI.onAiState((state) => {
   const escapeKey = v => String(v || '').replace(/%/g, '%25').replace(/\|/g, '%7C');
   const key = state.key || `${escapeKey(source)}|${escapeKey(state.session)}`;
   const displayName = sourceName(source, state.source);
-  const prefix = state.source ? displayName + (petZh ? ' · ' : ': ') : '';
+  const prefix = state.source ? [displayName, state.project?.slice(0, 24)].filter(Boolean).join(' · ') + (petZh ? ' · ' : ': ') : '';
   const goingIdle = state.mood === 'idle';
   const isConfirm = state.event ? state.event === 'confirm' : !!(state.attention || state.link);
   // Set when a session finishes a timed task, e.g. " · 2m 13s"; appended to the
@@ -793,6 +795,7 @@ window.petAPI.onAiState((state) => {
     pendingConfirms.set(key, {
       source,
       text: prefix + (state.text || (petZh ? '等你确认' : 'needs you to confirm')),
+      jumpId: state.jumpId,
       link: state.link || '',
       linkText: state.linkText || ''
     });

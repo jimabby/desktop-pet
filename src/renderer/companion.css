@@ -226,6 +226,128 @@ h2, #companion h2 {
 #activity .who { max-width:30%; }
 #per-ai { overflow-x:auto; }
 #per-ai th,#per-ai td { padding:8px; }
+
+/* The task list uses the same leaf colours as the garden. Status is always
+   written out, including the difference between a window and a running job. */
+#waiting:not(:empty) {
+  display: inline-block;
+  font-size: 11px;
+  border-radius: 12px;
+  background: #ffe5d0;
+  color: #873c12;
+  margin-left: 4px;
+  padding: 0 5px;
+  font-variant-numeric: tabular-nums;
+}
+#task-board .task-head, #task-board .task-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+#task-board .task-head { justify-content: space-between; }
+#task-board h2 { margin: 0; }
+#task-board h3 { font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+#task-counts, #task-board .task-meta, #task-board .task-offline {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+#task-board .tasks-empty {
+  margin: 14px 0;
+  padding: 18px 12px;
+  background: linear-gradient(150deg, #f3f7e5, #eaf6f0);
+  text-align: center;
+  border-radius: 13px;
+}
+#task-board .tasks-empty button { margin: 12px 0 0; }
+#task-board .task-group {
+  margin-top: 18px;
+  font-weight: 600;
+  color: var(--muted);
+}
+#task-board .task-row {
+  --tone: #325e56;
+  --fill: #dfeee7;
+  margin: 10px 0 0;
+  padding: 12px 13px;
+  background: #f5f8f2;
+  border-radius: 13px;
+  border: 1px solid #e7eee1;
+}
+#task-board [data-state=confirm] {
+  --tone: #834407;
+  --fill: #ffe2ae;
+  background: #fff8e9;
+  border-color: #f6ddb1;
+}
+#task-board [data-state=busy], #task-board [data-state=start] { --tone: #195c3f; --fill: #d4edd9; }
+#task-board [data-state=detected] { --tone: #405375; --fill: #e1ebfc; background: #f5f8fd; border-color: #e3ebf6; }
+#task-board [data-state=error] { --tone: #922d36; --fill: #ffe3df; }
+#task-board .task-title { flex: 1 1 100px; min-width: 0; unicode-bidi: plaintext; }
+#task-board .task-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 650;
+  background: var(--fill);
+  color: var(--tone);
+}
+#task-board .task-state::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+#task-board .task-meta { margin-top: 4px; }
+#task-board .task-meta:empty { display: none; }
+#task-board .task-request { color: var(--ink); font-size: 13px; font-weight: 550; unicode-bidi: plaintext; }
+#task-board .task-controls { margin-top: 9px; }
+#task-board .task-controls button {
+  margin: 0;
+  border-radius: 9px;
+  background: white;
+  color: var(--ink);
+  padding: 7px 9px;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+#task-board .task-controls [data-type=jumpTask] {
+  color: white;
+  font-weight: 600;
+  background: var(--leaf);
+  border-color: var(--leaf);
+}
+#task-board .task-controls [data-type=jumpTask]::after { content: ' ↗'; }
+#task-board .task-controls [data-type=dismiss] { background: transparent; border-color: transparent; }
+#task-board button:hover { filter: brightness(.94); }
+#task-board button:disabled, #task-board button[aria-disabled=true] { opacity: .68; cursor: default; }
+#discovery { border-top: 1px solid var(--border); margin-top: 15px; padding-top: 13px; }
+#discovery-status:empty { display: none; }
+#discovery #discovery-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+}
+#discovery-toggle::after {
+  content: '';
+  width: 34px;
+  height: 20px;
+  border-radius: 20px;
+  background: radial-gradient(circle at 10px 50%, white 7px, transparent 7.5px), #6e8278;
+}
+#discovery-toggle[aria-checked=true]::after {
+  background: radial-gradient(circle at 24px 50%, white 7px, transparent 7.5px), var(--leaf);
+}
 @media(max-width:410px) {
   body { padding:12px; }
   #garden section, #companion section { padding:13px; }

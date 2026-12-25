@@ -15,6 +15,7 @@ function eventOf(s) {
 // Session clocks are independent of appearance. Leases bound abandoned work;
 // heartbeats extend a lease without losing the beginning of the task.
 function createSessions(onTime, clock = Date.now) {
+  let revision = 0;
   const sessions = new Map(),
     seen = new Map();
   function accrue(s, now) {
@@ -63,7 +64,11 @@ function createSessions(onTime, clock = Date.now) {
       }
       return { key, event, duplicate: false };
     }
-    const previous = sessions.get(key);
+    const last = sessions.get(key);
+    // A reused session must never inherit another project's return link.
+    const previous = last && !(state.project && last.project && state.project !== last.project) &&
+      !(event === 'start' && !['busy','confirm'].includes(last.status)) ? last : null;
+    const link = state.link || previous?.link || '';
     const status =
       event === 'confirm'
         ? 'confirm'
@@ -86,7 +91,9 @@ function createSessions(onTime, clock = Date.now) {
       accountedAt: now,
       expiresAt: now + lease,
       text: state.text || '',
-      link: state.link || previous?.link || ''
+      link,
+      // The same permission can be re-announced with different wording.
+      jumpId: previous && previous.link === link && previous.status === status ? previous.jumpId : ++revision
     });
     if (sessions.size > 1000) sessions.delete(sessions.keys().next().value);
     return { key, event, duplicate: false };
@@ -105,6 +112,7 @@ function createSessions(onTime, clock = Date.now) {
       tick(); const s = sessions.get(key);
       if (s) { s.status = 'dismissed'; s.updatedAt = clock(); }
     },
+    get: key => sessions.get(key),
     list: () => [...sessions.values()].map((s) => ({ ...s }))
   };
 }

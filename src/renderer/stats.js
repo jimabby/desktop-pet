@@ -20,9 +20,19 @@ const activityLocale = (() => {
     done: ['finished a task', '完成了一项任务'],
     error: ['hit an error', '遇到了错误']
   };
+  // Integration labels are user-supplied. Never use a raw path, URL, or
+  // credential as a window title, session name or reminder preview.
+  function safeLabel(value, fallback = '') {
+    if (typeof value !== 'string') return fallback;
+    const s = value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ').trim();
+    if (!s || /[\\/]|(?:mailto|file|data|javascript|tel|ssh):|\bwww\.|\b[\w-]+\.(?:com|net|org|dev|app|io|ai|cn)\b/i.test(s)) return fallback;
+    if (/\b(?:bearer|password|token|secret|api[-_ ]?key)\b|\b(?:sk-|gh[pousr]_)\S+|[A-Za-z0-9_=-]{32,}/i.test(s)) return fallback;
+    return s;
+  }
   function eventText(kind, text) {
     const pair = defaults[kind];
-    return Array.isArray(pair) && (!text || pair.includes(text)) ? t(...pair) : text;
+    const fallback = Array.isArray(pair) ? t(...pair) : '';
+    return Array.isArray(pair) && pair.includes(text) ? fallback : safeLabel(text, fallback);
   }
   document.documentElement.lang = t('en', 'zh-CN');
   document.title = t('Companion center', '伙伴中心');
@@ -32,9 +42,9 @@ const activityLocale = (() => {
   }
   function sourceName(source) {
     if (source === 'setup-check') return t(source, '连接测试');
-    return source || t('AI', '助手');
+    return safeLabel(source, t('AI', '助手'));
   }
-  return { zh, t, locale, eventText, sourceName };
+  return { zh, t, locale, eventText, sourceName, safeLabel };
 })();
 const { t: activityText, locale: activityLanguage } = activityLocale;
 const weekday = new Intl.DateTimeFormat(activityLanguage, { weekday: 'short' });

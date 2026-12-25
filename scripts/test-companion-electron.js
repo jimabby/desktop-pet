@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, dialog, nativeImage } = require('electron');
+const { app, BrowserWindow, dialog, nativeImage, shell } = require('electron');
 const fs = require('fs'),
   os = require('os'),
   path = require('path'),
@@ -16,13 +16,32 @@ fs.writeFileSync(
     hotkey: '',
     confirmHotkey: '',
     muted: true,
+    notifyWhenHidden: false,
+    discoverTools: false,
     wander: false,
     autoUpdate: false,
     token: 'saved-token'
   })
 );
+// Exercise the actual task manager and IPC, but never launch a browser or editor.
+const opened = [];
+let rejectSwitch = true;
+const mockOpen = async url => {
+  opened.push(url);
+  if (rejectSwitch) throw new Error('Simulated unavailable target');
+};
+shell.openExternal = mockOpen;
+assert.equal(shell.openExternal, mockOpen);
 require('../src/main');
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(label, check) {
+  const end = Date.now() + 3000;
+  while (Date.now() < end) {
+    if (await check()) return;
+    await pause(40);
+  }
+  assert.fail('Timed out waiting for ' + label);
+}
 setTimeout(() => {
   console.error('Companion UI test timed out');
   app.exit(1);
@@ -75,12 +94,19 @@ app.whenReady().then(async () => {
       await pause(300);
       assert.equal(await run('document.documentElement.lang'), zh ? 'zh-CN' : 'en');
       assert.equal(await run("document.querySelector('header h1 span').textContent"), zh ? '桌面宠物' : 'Desktop Pet');
+      assert.equal(await run('document.title'), zh ? '伙伴中心' : 'Companion center');
+      assert.match(await run("document.querySelector('nav [data-page=inbox]').textContent"),
+        zh ? /^(AI 任务|助手任务)$/ : /^AI tasks$/);
       const text = await run("document.getElementById('companion').textContent + document.getElementById('activity').textContent");
       assert.match(text, zh ? /会话与确认请求/ : /Sessions & prompts/);
       assert.match(text, zh ? /今天还没有活动记录/ : /No activity yet today/);
       assert.match(text, zh ? /工作时长/ : /Active in 7 days/);
       assert.doesNotMatch(text, zh ? /Connection|Sessions & prompts|Focus recaps|No activity|Nothing yet|Minimal|Working/ : /会话与确认请求|专注回顾|暂无动态/);
       await visit('inbox');
+      assert(await run("document.getElementById('task-board').offsetHeight > 0"));
+      assert.match(await run("document.getElementById('tasks-title').textContent"), zh ? /会话与确认请求/ : /Sessions & prompts/);
+      assert.equal(await run("document.getElementById('discovery-toggle').getAttribute('aria-checked')"), 'false');
+      assert.match(await run("document.getElementById('discovery-note').textContent"), zh ? /不读取对话或命令参数/ : /never reads conversations or command arguments/);
       await clickAction('quietFocus');
       await pause(200);
       assert.match(await status(), zh ? /请先在小花园里开始专注/ : /Start a focus session first/);
@@ -188,6 +214,8 @@ app.whenReady().then(async () => {
     await clickAction('ack');
     await pause(300);
     assert((await run('window.statsAPI.companion()')).prompts[0].acked);
+    assert.match(await run("document.querySelector('#task-list .task-meta').textContent"), /Read|已读/);
+    assert.deepEqual(opened, [], 'Reading a request must not follow its target');
     await visit('setup');
     await clickAction('test');
     await pause(400);
@@ -212,6 +240,86 @@ app.whenReady().then(async () => {
     const report = await run('window.statsAPI.get()');
     assert(report.perAi[0].activeMs >= 1000);
     assert.equal(report.events[0].kind, 'done');
+
+    // Two identical requests from separate projects must keep independent
+    // destinations. "one" remains a recent result from the previous check.
+    const pending = (session, project) => ({
+      source: 'test', session, project, event: 'confirm', mood: 'thinking',
+      text: 'Allow shared action?', link: 'https://example.invalid/private-' + session
+    });
+    const alpha = pending('a', 'Alpha');
+    const beta = pending('b', 'Beta');
+    await post(alpha);
+    await post(beta);
+    await post({source:'test', session:'c', project:'Gamma', event:'start', mood:'working'});
+    const card = project => `[...document.querySelectorAll('#task-list article')].find(el =>
+      el.querySelector('.task-title').textContent.includes(${JSON.stringify(project)}))`;
+    const cardClick = (project, action) => run(`${card(project)}.querySelector('[data-type=${action}]').click()`);
+    const snapshot = () => run('window.statsAPI.companion()');
+    const rows = () => run("Array.from(document.querySelectorAll('#task-list article'), el => el.dataset.state)");
+    const loadTasks = async query => {
+      await win.loadFile(path.join(renderer, 'stats.html'), {query});
+      await until('four distinct task rows', async () => (await rows()).length === 4);
+      assert.deepEqual(await rows(), ['confirm','confirm','busy','done']);
+    };
+    await loadTasks({page:'garden', lang:'en'});
+    assert(await run("document.getElementById('garden').offsetHeight > 0"), 'Respect an explicit garden request');
+    await cardClick('Alpha', 'jumpTask');
+    win.webContents.send('change-page', 'inbox');
+    await until('tray route to the task list', () => run("document.getElementById('task-board').offsetHeight > 0"));
+    assert.deepEqual(opened, [], 'A hidden task list must never open a link');
+    assert.equal(await run("document.querySelector('#waiting').textContent.trim()"), '2');
+    assert.match(await run(card('Alpha') + '.textContent'), /Session a/);
+    assert.match(await run(card('Beta') + '.textContent'), /Session b/);
+    assert.equal(await run(card('Gamma') + ".querySelector('[data-type=jumpTask]') === null"), true);
+    assert.match(await run(card('Gamma') + '.textContent'), /No return link/);
+    assert.doesNotMatch(await run("document.querySelector('#task-board').outerHTML"),
+      /example\.invalid|private-[ab]|isolated-ui-test|test\|[ab]/);
+    const firstSnapshot = await snapshot();
+    assert.equal(firstSnapshot.discovery.enabled, false);
+    assert.equal(firstSnapshot.prompts.length, 2);
+    for (const p of firstSnapshot.prompts) assert(p.canJump && p.jumpId && !p.acked && !('link' in p));
+    assert(!firstSnapshot.sessions.some(s => 'link' in s));
+    const oldId = firstSnapshot.prompts.find(p => p.session === 'a').jumpId;
+
+    await loadTasks({lang:'zh-CN'});
+    assert(await run("document.getElementById('task-board').offsetHeight > 0"), 'Active work selects the task list by default');
+    assert.match(await run("document.getElementById('task-counts').textContent"), /2 项待确认.*1 项运行中/);
+    win.setSize(360,650);
+    await pause(120);
+    assert(await run("document.documentElement.scrollWidth <= innerWidth"), 'Narrow task list overflow');
+    win.setSize(480,760);
+    await cardClick('Beta', 'jumpTask');
+    await until('failed switch feedback', async () => opened.length === 1 && !!(await status()));
+    assert.match(await status(), /无法切换|切换失败/);
+    assert.deepEqual(opened, [beta.link]);
+    assert((await snapshot()).prompts.every(p => !p.acked), 'Failed switch lost a request');
+    rejectSwitch = false;
+    await cardClick('Beta', 'jumpTask');
+    await until('successful switch', () => run(card('Beta') + ".querySelector('.task-meta').textContent.includes('已读')"));
+    assert.deepEqual(opened, [beta.link, beta.link]);
+    const afterJump = await snapshot();
+    assert.equal(afterJump.prompts.length, 2);
+    assert(afterJump.prompts.find(p => p.session === 'b').acked);
+    assert(!afterJump.prompts.find(p => p.session === 'a').acked);
+    assert(await run(card('Alpha') + ".querySelector('[data-type=ack]') !== null"));
+    fs.writeFileSync(path.join(scratch, 'tasks.png'), (await win.webContents.capturePage()).toPNG());
+
+    // Reusing a session in a different project invalidates the previous link.
+    await post({source:'test', session:'a', project:'Delta', event:'confirm', mood:'thinking', text:'New request'});
+    const staleJump = await run(`window.statsAPI.action({type:'jumpTask', key:'test|a', jumpId:${JSON.stringify(oldId)}})`);
+    assert(!staleJump.ok);
+    assert.deepEqual(opened, [beta.link, beta.link]);
+    await loadTasks({page:'inbox', lang:'en'});
+    assert(await run("document.getElementById('task-board').offsetHeight > 0"));
+    assert.match(await run(card('Delta') + '.textContent'), /No return link/);
+    await cardClick('Delta', 'snoozePrompt');
+    await until('snoozed request', async () => (await snapshot()).prompts.some(p => p.session === 'a' && p.snoozedUntil > Date.now()));
+    assert((await snapshot()).prompts.find(p => p.session === 'b').acked);
+    for (const session of ['a','b','c']) await post({source:'test', session, event:'session-end', mood:'idle'});
+    assert.equal((await snapshot()).prompts.length, 0);
+    console.log('PASS project routing, task order, privacy, hidden controls, failed and successful switches, snooze and stale targets');
+
     const backup = path.join(scratch, 'backup.json');
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: backup });
     assert((await run("window.statsAPI.action({type:'backup'})")).ok);
@@ -225,7 +333,7 @@ app.whenReady().then(async () => {
 
     await visit('setup');
     // Refreshes must preserve position drafts and keep diagnostics updating.
-    await run(`const controls=document.querySelectorAll('#companion select'); controls[1].value='top-left'; controls[1].dispatchEvent(new Event('change')); document.querySelector('#companion button').focus();`);
+    await run(`const controls=document.querySelectorAll('#companion select'); controls[1].value='top-left'; controls[1].dispatchEvent(new Event('change')); document.querySelector('#companion [data-type=test]').focus();`);
     await pause(3400);
     assert.equal(await run("document.querySelectorAll('#companion select')[1].value"), 'top-left');
     assert((await run("window.statsAPI.action({type:'sampleEvent'})")).message.includes('received'));

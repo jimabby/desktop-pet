@@ -91,7 +91,7 @@
     </header>
     <nav aria-label="Companion center">
       <button data-page="garden">Garden</button>
-      <button data-page="inbox">Inbox<span id="waiting"></span></button>
+      <button data-page="inbox" aria-controls="task-board">AI tasks<span id="waiting"></span></button>
       <button data-page="activity">Activity</button>
       <button data-page="setup">Setup</button>
     </nav>
@@ -169,7 +169,24 @@
         <p id="reward"></p>
       </section>
     </main>
-    <div id="companion"></div>
+    <div id="companion">
+      <section id="task-board" data-page="inbox" aria-labelledby="tasks-title" hidden>
+        <div class="task-head">
+          <h2 id="tasks-title" data-zh="会话与确认请求">Sessions &amp; prompts</h2>
+          <span id="task-counts" role="status" aria-atomic="true"></span>
+        </div>
+        <div id="task-list"></div>
+        <div id="discovery" hidden>
+          <div class="task-head">
+            <h3 id="discovery-title" data-zh="自动发现本机窗口">Discover local windows</h3>
+            <button type="button" role="switch" aria-checked="false" id="discovery-toggle"
+              aria-labelledby="discovery-title" aria-describedby="discovery-note" data-type="setDiscovery"></button>
+          </div>
+          <p id="discovery-note" data-zh="开启后只在本机检测已知工具名、项目目录名和终端，不读取对话或命令参数。">When enabled, checks known tool names, project folder names and terminals on this device only. It never reads conversations or command arguments.</p>
+          <p id="discovery-status" role="status"></p>
+        </div>
+      </section>
+    </div>
     <div id="activity" hidden>
     <h2 data-zh="活动记录">Activity</h2>
 

@@ -2,11 +2,18 @@
   'use strict';
   const hub = document.getElementById('companion');
   const status = document.getElementById('companion-status');
-  const { zh, t, locale, eventText, sourceName } = activityLocale;
+  const { zh, t, locale, eventText, sourceName, safeLabel } = activityLocale;
+  const taskBoard = document.getElementById('task-board');
+  const taskTab = document.querySelector('nav [data-page=inbox]');
+  const discoveryToggle = document.getElementById('discovery-toggle');
+  // Keep the original inbox route for tray shortcuts and saved links.
+  taskTab.firstChild.nodeValue = t('AI tasks', 'AI 任务');
+  let chooseStart = !new URLSearchParams(location.search).get('page');
+  document.querySelector('nav').addEventListener('click', () => { chooseStart = false; });
+  window.statsAPI.onPage(() => { chooseStart = false; });
   const messages = {
     'Connection': '连接状态',
     'Connect an integration': '接入助手',
-    'Sessions & prompts': '会话与确认请求',
     'Quiet & presentation': '免打扰与演示',
     'Focus recaps': '专注回顾',
     'Perch & profiles': '位置与预设',
@@ -51,6 +58,16 @@
   }
   function actionResult(r, action) {
     if (r.cancelled) return t('Cancelled', '已取消');
+    if (action.type === 'jumpTask') {
+      if (r.ok) return t('Switch requested.', '已请求切换到所选目标。');
+      const error = safeLabel(r.error);
+      if (zh && /[\u4e00-\u9fff]/.test(error)) return error;
+      return t(error || 'Could not switch. Check that the target is still open.',
+        /tab/i.test(r.error) ? '未找到对应标签页，请检查它是否仍然打开。' : '无法切换，请检查目标是否仍然打开。');
+    }
+    if (action.type === 'setDiscovery') return r.ok
+      ? (action.enabled ? t('Local discovery is on.', '已开启本机自动发现。') : t('Local discovery is off.', '已关闭本机自动发现。'))
+      : t('Could not change discovery settings.', '无法更改自动发现设置。');
     const text = r.ok ? r.message || 'Saved' : r.error || 'Could not complete action';
     if (!zh || Object.hasOwn(messages, text)) return local(text);
     if (r.ok) return text.startsWith('Saved ') ? '已保存文件 ' + text.slice(6) : '操作已完成';
@@ -64,7 +81,9 @@
       if (session === 'sample') return '示例';
       if (session === 'manual') return '手动测试';
     }
-    return session || t('default session', '默认会话');
+    const short = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(session)
+      ? session.slice(0, 8) : safeLabel(session);
+    return short ? t('Session ', '会话 ') + short : t('Default session', '默认会话');
   }
   function displayLabel(display) {
     if (!zh) return display.label;
@@ -78,40 +97,51 @@
     setupCommand = '';
     const setup = sections.get('Connect an integration');
     setup?.querySelector('textarea')?.remove();
-    setup?.querySelector('button[data-action*=copySetupCommand]')?.remove();
+    setup?.querySelector('button[data-type=copySetupCommand]')?.remove();
   });
   let resetPosition = false;
   const sections = new Map();
+  // Session keys belong to the IPC request, never to an HTML attribute.
+  const actions = new WeakMap();
+  const inFlight = new Set();
   let displaySignature = '';
-  function button(label, action) {
-    const b = document.createElement('button');
+  function button(label, action, b = document.createElement('button')) {
     b.textContent = label;
     b.type = 'button';
     const initial = action();
-    b.dataset.action = JSON.stringify(initial);
+    const identity = JSON.stringify(initial);
+    actions.set(b, identity);
     b.dataset.type = initial.type;
     if (initial.minutes) b.dataset.minutes = initial.minutes;
+    const task = Object.hasOwn(initial, 'key') || initial.type === 'setDiscovery';
+    if (task) b.setAttribute('aria-disabled', String(inFlight.has(identity)));
     b.onclick = async () => {
-      b.disabled = true;
+      if (b.disabled || (task && (document.hidden || b.closest('[hidden]') || !b.isConnected || inFlight.has(identity)))) return;
+      inFlight.add(identity);
+      if (task) b.setAttribute('aria-disabled', 'true');
+      else b.disabled = true;
       try {
         const request = action();
         const r = await window.statsAPI.action(request);
         if (r.command) setupCommand = r.command;
-        status.textContent = actionResult(r, request);
+        if (!task || !taskBoard.hidden) status.textContent = actionResult(r, request);
         if (r.ok && ['position','loadProfile','restore'].includes(request.type)) resetPosition = true;
-        await refresh();
       } catch (e) {
-        status.textContent = t(e.message, '操作失败，请稍后重试。');
+        if (!task || !taskBoard.hidden) status.textContent = t('Could not complete that action. Please try again.', '操作失败，请稍后重试。');
       } finally {
+        inFlight.delete(identity);
+        if (task) b.setAttribute('aria-disabled', 'false');
+        if (task && !b.isConnected) lastTasks = undefined;
         b.disabled = false;
       }
+      await refresh();
     };
     return b;
   }
   function section(title) {
     const s = sections.get(title) || document.createElement('section'),
       h = document.createElement('h2');
-    s.dataset.page = title === 'Sessions & prompts' || title === 'Quiet & presentation'
+    s.dataset.page = title === 'Quiet & presentation'
       ? 'inbox' : title === 'Focus recaps' ? 'activity' : 'setup';
     if (!sections.has(title)) { sections.set(title, s); hub.append(s); }
     if (title === 'Perch & profiles' && s.children.length && !resetPosition) return s;
@@ -144,17 +174,176 @@
     return at ? new Date(at).toLocaleTimeString(locale) : t('Never', '暂无');
   }
   function duration(ms) {
+    if (ms >= 3600000) return fmtDur(ms);
     const s = Math.floor(ms / 1000);
     if (s < 60) return t(`${s}s`, `${s}秒`);
     return t(`${Math.floor(s / 60)}m ${s % 60}s`, `${Math.floor(s / 60)}分${s % 60}秒`);
   }
+
+  // A pending prompt can outlive its session lease. Keep it actionable and
+  // combine it with the matching session when both arrive in one snapshot.
+  function taskRows({sessions, prompts}) {
+    const rows = new Map();
+    for (const s of sessions) rows.set(s.key, { ...s });
+    for (const p of prompts) {
+      const row = rows.get(p.key) || { ...p, updatedAt: p.at };
+      row.prompt = p;
+      rows.set(p.key, row);
+    }
+    for (const row of rows.values()) {
+      if (row.prompt) row.status = 'confirm';
+      else if (row.detected) row.status = 'detected';
+      row.group = row.status === 'confirm' ? 0 : ['busy','start'].includes(row.status) ? 1 :
+        row.status === 'detected' ? 2 : 3;
+    }
+    return [...rows.values()].sort((a,b) => a.group - b.group || (b.updatedAt || 0) - (a.updatedAt || 0));
+  }
+
+  const tools = new Map(Object.entries({
+    claude: 'Claude', codex: 'Codex', chatgpt: 'ChatGPT', gemini: 'Gemini',
+    cursor: 'Cursor', vscode: 'VS Code', deepseek: 'DeepSeek', aider: 'Aider'
+  }));
+  const states = new Map(Object.entries({
+    confirm: t('Waiting', '待确认'), busy: t('Running', '运行中'), start: t('Running', '运行中'),
+    detected: t('Window found', '发现窗口'), done: t('Done', '已完成'), error: t('Error', '出错'),
+    expired: t('Timed out', '已超时'), dismissed: t('Dismissed', '已忽略'), idle: t('Idle', '空闲'),
+    'session-start': t('Connected', '已接入'), 'session-end': t('Ended', '已结束')
+  }));
+  function element(tag, className, text) {
+    const el = document.createElement(tag);
+    el.className = className;
+    el.textContent = text;
+    return el;
+  }
+  function taskDetails(row) {
+    const { prompt, group } = row;
+    const detail = [];
+    if (safeLabel(row.project || prompt?.project) && row.session && group !== 2) detail.push(sessionName(row));
+    if (group === 0) {
+      const waited = duration(prompt?.at ? Math.max(0, Date.now() - prompt.at) : row.waitingMs || 0);
+      detail.push(t('Waiting ' + waited, '已等待 ' + waited));
+      if (prompt?.acked) detail.push(t('Read', '已读'));
+      else if (prompt?.snoozedUntil > Date.now())
+        detail.push(t('Remind at ', '下次提醒 ') + time(prompt.snoozedUntil));
+    } else if (group === 2) {
+      detail.push(t('Task status unknown', '任务状态未知'));
+      if (row.updatedAt) detail.push(t('Seen ', '检测于 ') + time(row.updatedAt));
+    }
+    if (group === 1 || (group !== 2 && row.activeMs > 0))
+      detail.push(t('Active ', '已运行 ') + duration(row.activeMs || 0));
+    if (group === 3 && row.updatedAt) detail.push(t('Updated ', '更新于 ') + time(row.updatedAt));
+    if (row.status === 'expired' && Object.hasOwn(messages, row.expiryReason)) detail.push(local(row.expiryReason));
+    return detail.join(' · ');
+  }
+  function taskCard(row) {
+    const { key, prompt, group } = row;
+    const tool = tools.get(row.source) || sourceName(row.source);
+    const project = safeLabel(row.project || prompt?.project);
+    const session = sessionName(row);
+    const title = [tool, project || (group !== 2 ? session : '')].filter(Boolean).join(' · ');
+    const card = element('article', 'task-row', '');
+    card.dataset.state = states.has(row.status) ? row.status : 'idle';
+    const heading = element('div', 'task-head', '');
+    heading.append(element('h3', 'task-title', title), element('span', 'task-state', states.get(row.status) || states.get('idle')));
+    card.append(heading);
+    line(card, taskDetails(row)).className = 'task-meta';
+    if (prompt) line(card, eventText('confirm', prompt.text)).className = 'task-request';
+
+    const controls = element('div', 'task-controls', '');
+    const add = (type, label) => {
+      const b = button(label, () => ({type, key, jumpId: prompt?.jumpId ?? row.jumpId}));
+      b.setAttribute('aria-label', [label, title, project && row.session ? session : ''].filter(Boolean).join(' · '));
+      controls.append(b);
+    };
+    if (row.canJump || prompt?.canJump)
+      add('jumpTask', safeLabel(row.jumpLabel || prompt?.jumpLabel, t('Switch to target', '返回目标')));
+    else controls.append(element('span', 'task-offline', t('No return link', '跳转未连接')));
+    if (prompt) {
+      if (!prompt.acked) add('ack', t('Mark read', '标为已读'));
+      add('snoozePrompt', t('Snooze 5m', '5 分钟后提醒'));
+      add('dismiss', t('Dismiss locally', '在本机忽略'));
+    }
+    card.append(controls);
+    return card;
+  }
+
+  function renderDiscovery(d) {
+    document.getElementById('discovery').hidden = !d;
+    if (!d) return;
+    const enabled = !!(d.supported && d.enabled);
+    discoveryToggle.disabled = !d.supported;
+    discoveryToggle.setAttribute('aria-checked', String(enabled));
+    button(enabled ? t('On', '已开启') : t('Off', '已关闭'),
+      () => ({type: 'setDiscovery', enabled: !enabled}), discoveryToggle);
+    const text = !d.supported ? t('Unavailable on this system.', '此系统暂不支持自动发现。')
+      : enabled && d.error ? t('Could not check local windows.', '暂时无法检测本机窗口。')
+      : enabled && d.scanning ? t('Checking local windows…', '正在检测本机窗口…') : '';
+    const note = document.getElementById('discovery-status');
+    if (note.textContent !== text) note.textContent = text;
+  }
+
+  let lastTasks;
+  function renderList(rows) {
+    // Keep controls and keyboard focus intact on timer-only updates.
+    const host = document.getElementById('task-list');
+    const signature = JSON.stringify(rows.map(r => [
+      r.key, r.jumpId, r.prompt?.jumpId, r.status, r.source, r.project || r.prompt?.project, r.session, r.prompt?.text, r.prompt?.acked,
+      !!r.prompt, r.canJump || r.prompt?.canJump, r.jumpLabel || r.prompt?.jumpLabel
+    ]));
+    if (lastTasks === signature) {
+      host.querySelectorAll('.task-meta').forEach((meta, i) => {
+        const text = taskDetails(rows[i]);
+        if (meta.textContent !== text) meta.textContent = text;
+      });
+      return;
+    }
+    const list = document.createDocumentFragment();
+    if (!rows.length) {
+      const empty = element('div', 'tasks-empty', '');
+      empty.append(element('h3', '', t('No tasks yet', '还没有任务')));
+      line(empty, t('Connect an assistant to see its progress and requests here.', '接入助手后，就能在这里看进度和确认请求。'));
+      const setup = element('button', '', t('Connect an assistant', '接入助手'));
+      setup.type = 'button';
+      setup.onclick = () => document.querySelector('nav [data-page=setup]').click();
+      empty.append(setup);
+      list.append(empty);
+    }
+    let lastGroup = -1;
+    for (const row of rows) {
+      if (row.group === 0 && lastGroup !== 0)
+        line(list, t('Read and dismiss only affect this pet. Approve or cancel in the assistant.',
+          '标为已读或忽略只影响桌宠。请回到助手里批准或取消。'));
+      if (row.group !== lastGroup && row.group >= 2)
+        list.append(element('h3', 'task-group', row.group === 2 ? t('Detected windows', '发现的窗口') : t('Recent results', '最近结果')));
+      list.append(taskCard(row));
+      lastGroup = row.group;
+    }
+    host.replaceChildren(list);
+    lastTasks = signature;
+  }
+
+  function renderTasks(data) {
+    const rows = taskRows(data);
+    const waiting = rows.filter(row => row.group === 0).length;
+    const running = rows.filter(row => row.group === 1).length;
+    const counts = document.getElementById('task-counts');
+    const summary = t(waiting + ' waiting · ' + running + ' running', waiting + ' 项待确认 · ' + running + ' 项运行中');
+    if (counts.textContent !== summary) counts.textContent = summary;
+    renderList(rows);
+    renderDiscovery(data.discovery);
+    if (chooseStart) {
+      chooseStart = false;
+      if (waiting || running) taskTab.click();
+    }
+  }
+
   function render(data) {
     current = data;
     const nextDisplays = JSON.stringify(data.displays);
     if (displaySignature && displaySignature !== nextDisplays) resetPosition = true;
     displaySignature = nextDisplays;
     const focusedAction = hub.contains(document.activeElement)
-      ? document.activeElement.dataset.action
+      ? actions.get(document.activeElement)
       : null;
     const d = section('Connection');
     const last = data.diagnostics.lastEvent;
@@ -189,34 +378,6 @@
       line(setup, t('This command contains your local token. Keep it private; regenerate it after changing the token or port.', '命令含有本机令牌，请勿分享。更改令牌或端口后，请重新生成命令。'));
       const command = document.createElement('textarea'); command.readOnly = true; command.value = setupCommand; command.rows = 5; command.setAttribute('aria-label', t('Authenticated setup command', '含令牌的接入命令'));
       setup.append(command, button(t('Copy terminal command', '复制终端命令'), () => ({type:'copySetupCommand'})));
-    }
-    const inbox = section('Sessions & prompts');
-    if (!data.sessions.length && !data.prompts.length)
-      line(inbox, t('No active sessions or waiting prompts.', '目前没有活跃会话或待确认请求。'));
-    line(inbox, t('Dismiss removes a stale prompt from this pet. It does not approve or cancel anything in your assistant.', '在本机忽略只会移除桌宠上的请求，不会批准或取消助手中的操作。'));
-    const prompts = new Map(data.prompts.map((p) => [p.key, p]));
-    for (const session of data.sessions) {
-      const row = document.createElement('article');
-      line(
-        row,
-        `${session.project || sourceName(session.source)} · ${sessionName(session)} · ${local(session.status)} · ` +
-          t(`${duration(session.activeMs)} working · ${duration(session.waitingMs)} waiting`,
-            `工作 ${duration(session.activeMs)} · 等待 ${duration(session.waitingMs)}`)
-      );
-
-      const reason = session.status === 'expired' && session.expiryReason ? ' · ' + local(session.expiryReason) : '';
-      line(row, `${t('Last event', '最近事件')} ${time(session.updatedAt)}${reason}`);
-      const p = prompts.get(session.key);
-      if (p) {
-        renderPrompt(row, p);
-        prompts.delete(session.key);
-      }
-      inbox.append(row);
-    }
-    for (const p of prompts.values()) {
-      const row = document.createElement('article');
-      renderPrompt(row, p);
-      inbox.append(row);
     }
     const recaps = section('Focus recaps');
     if (!data.focusRecaps?.length) line(recaps, t('Finish a focus work block to see completed tasks, active time, and outstanding prompts here.', '完成一段专注后，可在这里查看完成的任务数、工作时长和待确认请求。'));
@@ -309,24 +470,12 @@
       button(t('Export sessions as CSV', '导出会话（CSV）'), () => ({ type: 'sessionCsv' }))
     );
     pocket.render(data);
-    if (focusedAction)
-      [...hub.querySelectorAll('button')]
-        .find((b) => b.dataset.action === focusedAction)
-        ?.focus();
-  }
-  function renderPrompt(row, p) {
-    line(
-      row,
-      `${sourceName(p.source)} · ${eventText('confirm', p.text)}` +
-        (p.acked ? t(' · acknowledged', ' · 已读') : p.snoozedUntil > Date.now() ? t(' · snoozed', ' · 已推迟提醒') : '')
-    );
-    if (p.link)
-      row.append(button(t('Open', '打开链接'), () => ({ type: 'open', key: p.key })));
-    row.append(
-      button(t('Acknowledge', '标为已读'), () => ({ type: 'ack', key: p.key })),
-      button(t('Snooze 5m', '5 分钟后提醒'), () => ({ type: 'snoozePrompt', key: p.key })),
-      button(t('Dismiss locally', '在本机忽略'), () => ({ type: 'dismiss', key: p.key }))
-    );
+    renderTasks(data);
+    if (focusedAction) {
+      const matching = [...hub.querySelectorAll('button')].find((b) => actions.get(b) === focusedAction);
+      if (matching) matching.focus({preventScroll: true});
+      else if (!taskBoard.hidden) taskTab.focus();
+    }
   }
   let refreshing = false;
   let pending = false;
@@ -340,13 +489,23 @@
         new CustomEvent('activity-refresh', { detail: activity })
       );
     } catch (e) {
-      status.textContent = t(e.message, '暂时无法加载伙伴信息，正在重试…');
+      status.textContent = t('Could not load companion data. Retrying…', '暂时无法加载伙伴信息，正在重试…');
     } finally {
       refreshing = false;
       if (pending) { pending = false; refresh(); }
     }
   }
-  window.statsAPI.onGardenChange(refresh);
+  // A tool can publish several events for one prompt. Refresh the visible
+  // inbox once per burst, keeping the ordinary timer for elapsed times.
+  let activityTimer;
+  window.statsAPI.onActivity(() => {
+    if (document.hidden || taskBoard.hidden || activityTimer) return;
+    activityTimer = setTimeout(() => {
+      activityTimer = null;
+      if (!document.hidden && !taskBoard.hidden) refresh();
+    }, 220);
+  });
+  window.statsAPI.onGardenChange(() => { if (!document.hidden) refresh(); });
   window.addEventListener('care-refresh', refresh);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
   refresh();

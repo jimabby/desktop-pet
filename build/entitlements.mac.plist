@@ -4,6 +4,8 @@
   <dict>
     <!-- Electron bundles V8, which JITs JavaScript. Under the hardened runtime
          (required for notarization) these three entitlements let it run. -->
+    <key>com.apple.security.automation.apple-events</key>
+    <true/>
     <key>com.apple.security.cs.allow-jit</key>
     <true/>
     <key>com.apple.security.cs.allow-unsigned-executable-memory</key>

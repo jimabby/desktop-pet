@@ -8,7 +8,47 @@ is working**.
 > The built-in CSS character has expressive gestures and four skins. You can also
 > load a sprite sheet from Settings.
 
-## Pocket garden • 0.4.0 beta
+## AI tasks · 0.5.0 beta
+
+**右键桌宠或点菜单栏 → 助手任务 → AI 任务**。需要确认的请求排在最前，
+其次是运行中的任务、发现的工具和最近结果。卡片会区分工具、项目和会话。
+点「返回终端标签页」「打开项目」或「打开对话」即可继续。切换失败会保留提醒。
+桌宠不会代你批准命令。
+
+- **本机自动发现**默认关闭。在任务页开启后，macOS 和 Linux 可识别部分正在运行的工具。
+  打开伙伴中心时，每 20 秒最多扫描一次，只检查当前用户的进程名、终端信息及已知命令行工具的工作目录。
+  只显示 Git 项目名，不读取命令参数、对话或项目文件内容。演示模式暂停发现。发现结果不计入运行时长。
+  macOS 可切回已识别的应用，Linux 的自动发现仅供查看。Windows 可以接收接入工具主动发送的事件。
+- **命令行**在项目目录执行 `pet-wrap codex`、`pet-wrap gemini` 等。若未安装命令，
+  用 `node "/Applications/Desktop Pet.app/Contents/Resources/hooks/pet-wrap.js" codex`（按实际位置修改）。
+  包装器只能跟踪命令的生命周期，交互式进程等待输入时仍可能显示运行中。
+  Claude Code 可在设置中安装事件钩子来识别待确认请求。同一个进程只选一种接入方式。
+- **网页**可自行安装下方的用户脚本，配置本机令牌和端口，并用脚本菜单给对话起项目别名。
+  链接在默认浏览器打开，可能新开标签页。不会自动安装脚本或更改你的 AI 配置。
+- **权限**仅在主动切换终端标签时，macOS 可能要求允许自动化。未找到标签页时会提示重试。
+  其他终端可能只能切回应用。跳转到编辑器会打开项目目录，不能保证选中某个面板。
+
+Choose **AI tasks** in the tray or pet menu. Each card names the tool and
+project or session. Pending decisions come first. Opening a target never
+approves an assistant command. A failed switch keeps the reminder.
+
+Optional discovery is off by default. With the center open on macOS or Linux,
+it samples your own executable names and terminal metadata at most once every
+20 seconds, plus a live check before switching. Only matching CLI processes
+are checked for their working directory and Git root. No command arguments,
+window titles or conversation content are inspected by discovery. Detected
+rows are held in memory and never counted as work. Presentation mode pauses
+discovery. Mac can activate known apps. Linux discovery is read-only. On all
+platforms use event integrations for actual task status and supported URLs.
+
+From a project folder, use `pet-wrap codex`, `pet-wrap gemini` or
+`node /path/to/hooks/pet-wrap.js aider`. The wrapper tracks command lifetime,
+including interactive processes waiting for input. Use Claude Code hooks
+instead of wrapping the same session for permission-level events.
+`PET_PROJECT` overrides the Git root or directory label, and `PET_SOURCE`
+overrides executable detection. Command arguments are never sent by the wrapper.
+
+## Pocket garden
 
 The right-click menu, tray, settings, companion center and pet bubbles follow
 your preferred system language on startup. Chinese locales use Simplified
@@ -22,7 +62,7 @@ lose. Glasses, a cap, headphones, a scarf and a crown become available at 1,
 2, 3, 5 and 7 blooms. Existing task-based unlocks still work. Use **Customize**
 to wear a reward. No integration or account is needed for the garden.
 
-**Inbox** holds waiting requests and presentation mode. **Activity** shows
+**AI tasks** holds waiting requests and presentation mode. **Activity** shows
 focus recaps and task history. **Setup** contains the connection test, screen
 position and backups. Leaving Setup clears the displayed command. Never share
 screenshots showing the command or a token. Garden progress is local and
@@ -32,7 +72,7 @@ profiles default to low power on battery.
 右键桌宠，打开**小花园 · 伙伴中心**。摸摸、喂食、玩耍或完成一次专注，
 同一天任选两种互动，就能开出一朵花。点击**装扮**试戴新配饰。
 不接 AI 也能集齐七朵花。休息几天不会丢掉进度。
-演示时可到**消息**页开启隐藏。要退出，请使用菜单栏或托盘图标。
+演示时可到**AI 任务**页开启隐藏。要退出，请使用菜单栏或托盘图标。
 
 ## Features
 
@@ -159,8 +199,7 @@ passes the exact config location. `PET_CONFIG` or `pet --config /path/to/pet-con
 selects a particular install; `PET_PORT` and `PET_TOKEN` remain explicit overrides.
 Settings marks an environment-managed token read-only.
 
-The browser bridge creates a separate session per page and reports connection
-errors in the browser console at most once per minute. `pet-wrap` (or the existing
+The browser bridge separates tabs and saved conversations. `pet-wrap` (or the existing
 shell wrapper) creates a session per command and sends heartbeats until exit.
 Direct CLI calls share a session with their invoking shell; use `PET_SESSION`
 for explicit session identity. Manual failures exit nonzero; assistant hooks
@@ -282,8 +321,8 @@ curl -s localhost:7337/state \
 | `text`     | optional speech-bubble message                                      |
 | `source`   | optional label shown before the text (e.g. `claude`)               |
 | `ttl`      | optional ms, then the pet returns to idle automatically            |
-| `link`     | optional URL opened when the bubble (or pet) is clicked; safe schemes only (`http` `https` `vscode` `vscode-insiders` `cursor` `windsurf`) |
-| `linkText` | optional label for that link (default `Open →`)                     |
+| `link`     | optional return URL for a deliberate jump, allowed schemes (`http` `https` `vscode` `vscode-insiders` `cursor` `windsurf`) |
+| `linkText` | legacy label, replaced by a localized target description                     |
 | `attention`| optional bool; `true` marks a confirm/permission prompt so the pet bounces + chimes for you, even when no `link` is provided |
 | `ctx`      | optional number; current context-window size in tokens, drives the usage ring (compared against `PET_CTX_MAX`, default 200000) |
 
@@ -353,8 +392,7 @@ editor, and clicking the bubble's link opens it. Poking the pet only *dismisses*
 the nudge — it never follows the link — so an incidental click can't send you
 somewhere you didn't read. Only `http`, `https`, `vscode`, `vscode-insiders`,
 `cursor`, and `windsurf` URLs are accepted, plus the pet's own
-`pet-focus://app/<TERM_PROGRAM>`, which only ever brings one of a fixed list of
-terminal apps to the front (macOS).
+macOS terminal targets. Editor links must use the `://file/...` form.
 
 ### If port 7337 is taken
 
@@ -384,48 +422,33 @@ environment Claude Code runs in too.
 **Confirm / permission prompts.** When Claude needs your approval to run a tool
 it fires a **`PermissionRequest`** event, and usually a `permission_prompt`
 `Notification` too; the pet treats them as one prompt (counted once, notified
-once). It bounces with a `!` badge, chimes, and shows the message plus an
-**"Open editor →"** link. Clicking the link focuses your editor on the project so you can answer.
-The idle "Claude is waiting for your input" reminder is ignored — it isn't a
-prompt, just the end of a turn. Subagents finishing count as progress, not as
-finished tasks. Each event carries Claude Code's `session_id`, so separate
-sessions don't interfere with each other.
-Poking the pet only dismisses its reminder. Make sure the
-`PermissionRequest` hook from the example is in your settings (older setups that
-only wired up `Notification` won't react to permission prompts). The link is
-auto-built from the project path and editor:
+once). Each Claude Code session has its own identity. Repeated prompts
+do not increase the counter. A poke only acknowledges a local reminder.
 
-- `PET_EDITOR_SCHEME` — force the scheme (`vscode`, `vscode-insiders`, `cursor`,
-  `windsurf`). Default: auto-detected from the terminal, falling back to `vscode`.
-- `PET_OPEN_URL` — override the link entirely with a URL of your choice.
+**Returning to work.** On macOS, a local Terminal or iTerm session with a
+known device can select its tab via Apple Events. macOS may ask for Automation
+permission on first use. Device checks reduce the risk of a stale tab and
+iTerm can also check its UUID. SSH, tmux and screen skip precise selection.
+Other supported terminal programs can only raise their application.
+An integrated terminal can open its project folder in VS Code, VS Code
+Insiders, Cursor or Windsurf. Set `PET_EDITOR_SCHEME` to choose an editor
+when a terminal tab cannot be identified, or `PET_OPEN_URL` for an explicit
+supported destination. Don't include credentials in URLs. The default
+`Cmd/Ctrl+Alt+Shift+J` shortcut handles the newest waiting prompt.
 
-If Claude Code is running in a plain terminal on macOS, the link reads **"Open
-terminal →"** and brings that terminal app forward (iTerm, Terminal, Warp,
-Ghostty, WezTerm, Hyper, Tabby, kitty, Alacritty — detected from
-`TERM_PROGRAM`). Elsewhere the pet still bounces + chimes and shows the message,
-just without a clickable link.
+### ChatGPT, Claude and Gemini in a browser
 
-The **answer-confirm shortcut** (`Cmd/Ctrl+Alt+Shift+J` by default) does the same
-for the newest waiting prompt without reaching for the mouse, and stops the pet
-nudging about it.
-
-### ChatGPT / Gemini web (automatic, via userscript)
-
-There's no hook system for the web UIs, so a small **userscript** infers the
-state from the page (it watches for the "stop generating" button, which only
-exists while the model is streaming) and pings the pet for you.
-
-1. Install [Tampermonkey](https://www.tampermonkey.net/) or
-   [Violentmonkey](https://violentmonkey.github.io/) in your browser.
-2. Create a new script and paste in
+1. In a trusted userscript manager, review and add
    [hooks/pet-userscript.user.js](hooks/pet-userscript.user.js).
-3. Copy the control-server token from **Settings ▸ Advanced** into the
-   `TOKEN` constant at the top of the script (or use your `PET_TOKEN` override).
+2. Set `PORT` and `TOKEN` locally from **Settings → Advanced** and allow
+   requests to the local pet at 127.0.0.1. Never share the configured script.
+3. On a saved conversation use the script menu for an optional project alias.
 
-Now ChatGPT and Gemini drive the pet automatically: it shows that AI's tint +
-badge while a response streams and cheers when it's done. The script is scoped
-to `chatgpt.com`, `chat.openai.com`, and `gemini.google.com`. Open both in
-tabs at once and you'll get the multi-AI team-up animation for free.
+The script watches for streaming controls and sends status, an alias or a
+short label, and the canonical conversation URL to your pet. It excludes page
+titles, message content, query strings and fragments. Drafts have no return
+link. A saved chat opens in the default browser, possibly in a new tab.
+UI changes on the sites can affect detection.
 
 ### Anything else (DeepSeek, APIs, CLIs)
 
