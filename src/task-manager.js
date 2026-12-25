@@ -69,8 +69,8 @@ function createTaskManager({ store, sessions, openConfirms, acknowledgeConfirm, 
     const { link, app, pid, ...rest } = row;
     return { ...rest, ...describe(row) };
   }
-  function snapshot() {
-    void poll();
+  function snapshot({ refresh = true } = {}) {
+    if (refresh) void poll();
     const rows = sessions.list();
     const visible = rows.map(view);
     if (allowed()) {

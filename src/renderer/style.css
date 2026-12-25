@@ -1195,3 +1195,29 @@ body {
 .pet.low-power.mood-sleeping, .pet.low-power.mood-sleeping *,
 #pet.low-power.mood-sleeping, #pet.low-power.mood-sleeping * { animation-play-state: paused !important; }
 #pet.low-power.mood-idle, #pet.low-power.mood-idle * { animation-duration: 8s; }
+
+/* The sprout bell lives next to the pet, outside its drag target. */
+#quick-badge {
+  position:absolute; z-index:9; right:6px; bottom:101px; cursor:pointer;
+  display:flex; align-items:center; justify-content:center; gap:2px;
+  min-width:30px; height:30px; padding:0 6px; border:2px solid #fff;
+  border-radius:19px; background:#e0f8ec; color:#134937;
+  font:700 12px system-ui; box-shadow:0 3px 8px #092a3326;
+}
+#quick-badge[hidden]{display:none}
+#quick-badge[data-state="idle"] { opacity:.68 }
+#quick-badge[data-state="busy"] { background:#254f4b; color:white }
+#quick-badge[data-state="waiting"] { background:#ffce70; color:#542908 }
+#quick-badge[data-state="issue"] { background:#942f49; color:white }
+#quick-badge[data-quiet="true"] { background:#353755; color:#fff3d8 }
+#quick-badge:is(:hover,:focus-visible) { opacity:1; outline:2px solid #579989 }
+@media (prefers-reduced-motion:no-preference) {
+  #quick-badge:hover svg { animation:bell-hello .38s ease-out }
+  @keyframes bell-hello { 25%{ transform:rotate(-16deg) } 68%{ transform:rotate(12deg) } }
+}
+#pet.compact-ai:is(.attention,.attention-strong), #pet.compact-ai .ai-badge { animation:none }
+#pet.compact-ai.attention::before { display:none }
+
+/* The bell replaces the row of abbreviated tool names and duplicate alert. */
+#quick-badge:not([hidden]) ~ #pet-zone .ai-badges,
+#quick-badge:not([hidden]) ~ #pet-zone #pet.attention::before { display:none }

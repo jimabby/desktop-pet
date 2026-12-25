@@ -62,7 +62,7 @@ let muted = false;
 // Do-not-disturb, computed in main from the configured window and pushed here
 // whenever it flips. The pet keeps working; it just stops making noise and
 // stops escalating its nudges.
-let quiet = false;
+let quiet = false, compactAi = false;
 let lowPower = false;
 
 // Moods that mean an AI is actively busy (used to time how long a task ran).
@@ -98,7 +98,12 @@ window.petAPI.onSettings((s) => {
   pet.classList.toggle('low-power', lowPower);
   if (typeof s.muted === 'boolean') muted = s.muted;
   if (typeof s.quiet === 'boolean') {
-    quiet = s.quiet;
+    const wasCompact = compactAi;
+    compactAi = !!s.compactAi;
+    quiet = s.quiet || compactAi;
+    pet.classList.toggle('compact-ai', compactAi);
+    if (compactAi && !wasCompact) say('');
+    if (!compactAi && wasCompact && confirmPending) sayConfirm();
     // Entering a quiet window shouldn't leave an escalation mid-flight.
     if (quiet) clearTimeout(confirmNudgeTimer);
     else if (confirmPending) scheduleNextNudge();
@@ -487,6 +492,7 @@ function confirmBubbleText() {
 }
 
 function sayConfirm(ms = 60000) {
+  if (compactAi) return;
   say(confirmBubbleText(), ms, confirmInfo.link, confirmInfo.linkText);
 }
 
@@ -777,7 +783,7 @@ window.petAPI.onAiState((state) => {
     renderFromActiveAis();
 
     // Big task-done celebration: flowers + stars when an AI finishes a real task.
-    if (mood === 'happy' && previous && BUSY_MOODS.has(previous.mood)) {
+    if (!quiet && mood === 'happy' && previous && BUSY_MOODS.has(previous.mood)) {
       pet.classList.add('big-celebrate');
       burst('flower', 4);
       burst('star', 4);
@@ -790,7 +796,7 @@ window.petAPI.onAiState((state) => {
   if (isConfirm) {
     // A confirm/permission prompt. The link (jump back to the editor or
     // terminal) is optional — the bounce + chime fire either way.
-    const alreadyPending = pendingConfirms.has(key);
+    const alreadyPending = pendingConfirms.has(key) && pendingConfirms.get(key).jumpId === state.jumpId;
     pendingConfirms.delete(key);
     pendingConfirms.set(key, {
       source,
@@ -800,7 +806,7 @@ window.petAPI.onAiState((state) => {
       linkText: state.linkText || ''
     });
     showLatestConfirm();
-    sayConfirm(state.ttl || 60000);
+    if (!alreadyPending || confirmShownBefore !== key) sayConfirm(state.ttl || 60000);
     if (!alreadyPending) {
       attention();
       startConfirmNudge(); // keep nudging until it's answered
@@ -809,6 +815,9 @@ window.petAPI.onAiState((state) => {
     // Another session is still waiting on you: keep its prompt on screen
     // rather than covering it with this session's chatter.
     if (confirmInfo.key !== confirmShownBefore) sayConfirm();
+  } else if (compactAi) {
+    // The badge and mood still update, but a heartbeat never covers the desktop.
+    return;
   } else if (state.text) {
     say(prefix + state.text + finishedSuffix, state.ttl || 6000);
   } else if (goingIdle) {
@@ -1198,7 +1207,7 @@ zone.addEventListener(
 // ---------------------------------------------------------------------------
 function isOverInteractive(x, y) {
   const el = document.elementFromPoint(x, y);
-  return el && (zone.contains(el) || bubble.contains(el));
+  return el && (zone.contains(el) || bubble.contains(el) || document.getElementById('quick-badge').contains(el));
 }
 
 // Eyes follow the cursor while idle, so it feels like the pet is watching you.

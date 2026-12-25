@@ -8,7 +8,19 @@ is working**.
 > The built-in CSS character has expressive gestures and four skins. You can also
 > load a sprite sheet from Settings.
 
-## AI tasks · 0.5.0 beta
+## Task switcher · 0.6.0 beta
+
+点宠物旁的小铃铛打开任务列表。角标优先显示待确认数，其次为出错数和运行数。
+等待最久的请求排在最前。点项目跳回已连接的工具，点「稍后提醒」将这一项延后 5 分钟。
+「仅角标提醒」保留状态，关闭自动任务气泡、提示音和系统通知，再点一次恢复。
+按 Esc 收起面板。最多显示八项，完整记录、稍后提醒的项目和自动发现开关都在「全部任务」中。
+
+Click the bell beside the pet. The count shows waiting prompts first, then errors, then running tasks.
+Choose a connected project to switch back or use Later to snooze just that prompt for five minutes.
+Badge only keeps task status visible while silencing automatic task bubbles, sounds and system alerts.
+Press Escape to close. The panel shows up to eight items. All tasks includes snoozed prompts and tool discovery.
+
+## AI tasks
 
 **右键桌宠或点菜单栏 → 助手任务 → AI 任务**。需要确认的请求排在最前，
 其次是运行中的任务、发现的工具和最近结果。卡片会区分工具、项目和会话。
@@ -16,7 +28,7 @@ is working**.
 桌宠不会代你批准命令。
 
 - **本机自动发现**默认关闭。在任务页开启后，macOS 和 Linux 可识别部分正在运行的工具。
-  打开伙伴中心时，每 20 秒最多扫描一次，只检查当前用户的进程名、终端信息及已知命令行工具的工作目录。
+  打开任务列表或伙伴中心时，每 20 秒最多扫描一次，只检查当前用户的进程名、终端信息及已知命令行工具的工作目录。
   只显示 Git 项目名，不读取命令参数、对话或项目文件内容。演示模式暂停发现。发现结果不计入运行时长。
   macOS 可切回已识别的应用，Linux 的自动发现仅供查看。Windows 可以接收接入工具主动发送的事件。
 - **命令行**在项目目录执行 `pet-wrap codex`、`pet-wrap gemini` 等。若未安装命令，

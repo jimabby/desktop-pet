@@ -314,6 +314,7 @@ function createWindow() {
   // Drop our reference once the window is gone so the many `if (win)` guards
   // (and the async control-server callback) don't poke a destroyed object.
   win.on('closed', () => {
+    quick?.close();
     win = null;
   });
 
@@ -392,11 +393,13 @@ function spriteConfig() {
 // Send the full settings bundle (mute, context-window size, appearance) to the
 // pet renderer. Called on load and whenever any of them change.
 function pushSettings() {
+  quick?.refresh();
   writeConnection();
   pushSettingsWindow();
   if (!win || win.isDestroyed()) return;
   win.webContents.send('settings', {
     muted: store.get('muted'),
+    compactAi: !!store.get('compactAi'),
     // Quiet hours read as "muted" to the renderer's sound + nudge logic, but
     // are surfaced separately so the pet can also skip the escalating bounce.
     quiet: inQuietHours(),
@@ -647,13 +650,16 @@ ipcMain.on('confirm:ack', (_e, key) => {
   if (typeof key === 'string') acknowledgeConfirm(key);
 });
 function wakeSnoozedConfirms() {
+  let woke = false;
   for (const [key, c] of openConfirms) {
     if (!c.snoozedUntil || c.snoozedUntil > Date.now()) continue;
     c.snoozedUntil = 0;
+    woke = true;
     if (win && !win.isDestroyed()) win.webContents.send('ai-state', {
       ...c, key, mood:'thinking', event:'confirm', attention:true, ttl:60000
     });
   }
+  if (woke) quick?.refresh();
 }
 
 // ---------------------------------------------------------------------------
@@ -665,7 +671,7 @@ function wakeSnoozedConfirms() {
 // one prompt several times (PermissionRequest, then a permission_prompt
 // Notification, then reminders); while one is open, further confirms from the
 // same session are that prompt again, not new ones.
-let tasks;
+let tasks, quick;
 const openConfirms = new Map(); // key -> { at, source, session, text, link }
 
 function sourceKey(state) {
@@ -826,7 +832,7 @@ function notice(text) {
 // ---------------------------------------------------------------------------
 function notifyWhenHidden(state, info) {
   if (win && !win.isDestroyed() && win.isVisible()) return; // the pet itself is the notice
-  if (store.get('notifyWhenHidden') === false) return;
+  if (store.get('notifyWhenHidden') === false || store.get('compactAi')) return;
   if (inQuietHours()) return;
   if (!Notification.isSupported()) return;
 
@@ -1048,6 +1054,7 @@ ipcMain.on('drag-end', () => {
 function togglePetVisible() {
   if (!win) return;
   if (win.isVisible()) {
+    quick?.close();
     win.hide();
     markAway();
     store.set('hidden', true);
@@ -1064,6 +1071,7 @@ function showPet() {
   const wasHidden = !win.isVisible();
   win.show();
   store.set('hidden', false);
+  quick?.refresh();
   if (tray) buildTrayMenu();
   if (wasHidden) {
     win.webContents.send('pet-trick', 'wave');
@@ -1332,6 +1340,7 @@ function installUpdateAndRestart() {
 // shown as an actual chart instead of a line of text in a tray submenu.
 // ---------------------------------------------------------------------------
 function openStats(page = 'garden') {
+  quick?.close();
   if (!['activity', 'inbox'].includes(page)) page = 'garden';
   if (statsWin && !statsWin.isDestroyed()) {
     statsWin.show();
@@ -1404,6 +1413,7 @@ ipcMain.handle('stats:get', () => activityReport());
 
 // Push a refresh to an open stats window whenever the numbers move.
 function pushActivity() {
+  quick?.refresh();
   if (statsWin && !statsWin.isDestroyed()) {
     statsWin.webContents.send('activity', activityReport());
   }
@@ -2003,6 +2013,10 @@ if (!app.requestSingleInstanceLock()) {
     // Focus timers are not resumed across process restarts.
     store.set('quietFocus', false);
     tasks = createTaskManager({ store, sessions, openConfirms, acknowledgeConfirm, shell, ui, changed: pushActivity });
+    quick = require('./quick-tasks').installQuickTasks({
+      BrowserWindow, ipcMain, screen, getPet: () => win, tasks, store, ui, sourceLabel,
+      openConfirms, acknowledgeConfirm, openStats, pushSettings
+    });
     installCompanion({ tasks, ui, app, ipcMain, dialog, clipboard, nativeImage, BrowserWindow, screen, store, sessions, openConfirms,
       getWindow: () => win, getStatsWindow: () => statsWin, activityReport, settingsPayload,
       pushSettings, pushSprite, pushActivity, applyScale, savePosition, buildTrayMenu,
@@ -2014,9 +2028,11 @@ if (!app.requestSingleInstanceLock()) {
       startFocus: () => startFocusPhase('work'),
       canPlay: () => !isDragging && !moveAnim && !petState.busy && !petState.confirm && !petState.reducedMotion
     });
+    let quickTick = 0;
     let quietState = inQuietHours();
     setInterval(() => {
       sessions.tick(); wakeSnoozedConfirms();
+      if (++quickTick % 15 === 0) quick?.refresh(); // leases can expire without an event
       const nextQuiet = inQuietHours();
       if(nextQuiet !== quietState) {quietState = nextQuiet;pushSettings();}
     }, 1000);

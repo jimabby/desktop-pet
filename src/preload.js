@@ -3,6 +3,9 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('petAPI', {
+  openQuick: () => ipcRenderer.send('quick:show'),
+  onBadge: cb => ipcRenderer.on('quick:badge', (_event, value) => cb(value)),
+
   // Click-through control
   setInteractive: (v) => ipcRenderer.send('set-interactive', !!v),
 

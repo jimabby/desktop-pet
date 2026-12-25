@@ -18,6 +18,7 @@ function createStore(app) {
     snoozeUntil: 0,
     quietFocus: false,
     discoverTools: false,
+    compactAi: false,
     presentation: false,
     presentationWasHidden: false,
     perch: false,
