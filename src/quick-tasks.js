@@ -1,19 +1,20 @@
 'use strict';
 
 // Keep the pocket view small. No task text, URL, PID or absolute path is
-// needed for a switch. Snoozed prompts remain reachable via the full inbox.
+// needed for a switch. Delayed requests stay separate from the active count.
 function queue(snapshot, now) {
   const prompts = new Map(snapshot.prompts.map(p => [p.key, p]));
-  const entries = [];
+  const entries = [], delayed = [];
   const priority = { confirm: 0, error: 1, busy: 2, detected: 3, done: 4 };
-  const add = (r, status) => {
+  const add = (r, status, dest = entries) => {
     const label = s => String(s || '').split(/[\\/]/).filter(Boolean).pop()?.slice(0, 80) || '';
-    entries.push({ key: r.key, jumpId: r.jumpId, source: label(r.source), project: label(r.project || r.session),
-      status, jumpLabel: r.canJump ? r.jumpLabel : '', since: r.at ?? (status === 'busy' ? r.startedAt : r.updatedAt) });
+    dest.push({ key: r.key, jumpId: r.jumpId, source: label(r.source), project: label(r.project || r.session),
+      status, until: status === 'delayed' ? r.snoozedUntil : 0, jumpLabel: r.canJump ? r.jumpLabel : '', since: r.at ?? (status === 'busy' ? r.startedAt : r.updatedAt) });
   };
   let count = 0, errors = 0, working = 0;
   for (const p of prompts.values()) {
-    if (p.acked || p.snoozedUntil > now) continue;
+    if (p.acked) continue;
+    if (p.snoozedUntil > now) { add(p, 'delayed', delayed); continue; }
     add(p, 'confirm');
     count++;
   }
@@ -25,11 +26,13 @@ function queue(snapshot, now) {
   }
   entries.sort((a,b) => priority[a.status] - priority[b.status] ||
     (a.status === 'confirm' ? a.since - b.since : b.since - a.since));
-  return { count, errors, working, rows: entries.slice(0, 8), more: Math.max(0, entries.length - 8) };
+  delayed.sort((a, b) => a.until - b.until);
+  return { count, errors, working, rows: entries.slice(0, 8), more: Math.max(0, entries.length - 8),
+    delayed: delayed.slice(0, 8), delayedCount: delayed.length };
 }
 
 function placement(pet, area) {
-  const width = Math.min(334, area.width), height = Math.min(406, area.height);
+  const width = Math.min(334, area.width), height = Math.min(448, area.height);
   const offset = Math.round(pet.width * .84);
   const right = pet.x + offset, left = pet.x + pet.width - offset - width;
   const x = right + width <= area.x + area.width ? right : left;
@@ -39,7 +42,7 @@ function placement(pet, area) {
 }
 
 function installQuickTasks({ BrowserWindow, ipcMain, screen, getPet, tasks, store, ui, sourceLabel,
-  openConfirms, acknowledgeConfirm, openStats, pushSettings }) {
+  openConfirms, acknowledgeConfirm, wakeSnoozedConfirms, openStats, pushSettings }) {
   const path = require('path');
   let panel, lastBadge, lastPet, lastView;
   const allowed = () => !store.get('presentation') && !store.get('hidden');
@@ -47,7 +50,7 @@ function installQuickTasks({ BrowserWindow, ipcMain, screen, getPet, tasks, stor
   function refresh() {
     const pet = getPet();
     if (!pet || pet.isDestroyed() || !allowed()) { close(); lastBadge = null; return; }
-    const { count, working, errors, rows, more } = queue(tasks.snapshot({ refresh: false }), Date.now());
+    const { count, working, errors, rows, more, delayed, delayedCount } = queue(tasks.snapshot({ refresh: false }), Date.now());
     const compact = !!store.get('compactAi');
     const badge = { count, working, errors, compact };
     const sig = JSON.stringify(badge);
@@ -56,7 +59,8 @@ function installQuickTasks({ BrowserWindow, ipcMain, screen, getPet, tasks, stor
       lastBadge = sig; lastPet = pet;
     }
     if (!panel || panel.isDestroyed()) return;
-    const view = { ...badge, more, rows: rows.map(r => ({ ...r, source: sourceLabel(r.source) || r.source })) };
+    const format = r => ({ ...r, source: sourceLabel(r.source) || r.source });
+    const view = { ...badge, more, rows: rows.map(format), delayed: delayed.map(format), delayedCount };
     const key = JSON.stringify(view);
     if (key !== lastView) { lastView = key; panel.webContents.send('quick:view', view); }
   }
@@ -99,6 +103,10 @@ function installQuickTasks({ BrowserWindow, ipcMain, screen, getPet, tasks, stor
       const prompt = openConfirms.get(key);
       if (!prompt || prompt.acked || prompt.jumpId !== id || prompt.snoozedUntil > Date.now()) return stale;
       acknowledgeConfirm(key, 300000);
+    } else if (action === 'wake') {
+      const prompt = openConfirms.get(key);
+      if (!prompt || prompt.acked || prompt.jumpId !== id || !(prompt.snoozedUntil > Date.now())) return stale;
+      wakeSnoozedConfirms(key);
     } else if (action === 'jump') {
       try { await tasks.jump(key, id); }
       catch (err) { return err.message; }

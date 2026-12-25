@@ -8,7 +8,13 @@ is working**.
 > The built-in CSS character has expressive gestures and four skins. You can also
 > load a sprite sheet from Settings.
 
-## Task switcher · 0.6.0 beta
+## Task switcher · 0.6.0 beta 2
+
+「待处理」只显示需要确认或出错的任务。「稍后」显示剩余时间，可提前恢复一项提醒。
+面板打开时按上下方向键选择任务，回车执行当前按钮，Esc 收起。遇到切换失败可直接重试。
+
+Use Needs you to isolate prompts and errors. Later shows time remaining and lets you restore one reminder early.
+With the panel focused, press Up or Down to select a task, Enter to activate the focused button and Escape to close.
 
 点宠物旁的小铃铛打开任务列表。角标优先显示待确认数，其次为出错数和运行数。
 等待最久的请求排在最前。点项目跳回已连接的工具，点「稍后提醒」将这一项延后 5 分钟。

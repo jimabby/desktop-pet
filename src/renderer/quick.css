@@ -36,3 +36,12 @@ footer { justify-content:space-between; border-top:1px solid #deebe0; padding:8p
 #compact[aria-pressed="true"]::before { background:radial-gradient(circle at 18px 8px,#fff 5px,transparent 6px) #1b7858 }
 #inbox { font-weight:600; color:#185c4a }
 .empty { margin:46px 16px; line-height:1.8; text-align:center; color:#4a695d }
+nav { display:flex; gap:4px; padding:8px 9px 0 }
+nav button { flex:1; text-align:center; font-size:12px; font-weight:550; padding:7px 1px; color:#46635d }
+nav button[aria-pressed="true"] { color:#154b3c; background:#d4ebdf }
+.row.delayed .icon { background:#eee9fe; color:#593d99; font-size:20px }
+.row.delayed .later { background:#ede7ff; color:#573b89 }
+.row.delayed .later:hover { background:#ddd1ff }
+.switch:focus-visible { background:#e2f1e6; outline:2px solid #337d67 }
+.row.delayed small { white-space:pre-line; line-height:1.35; overflow-wrap:anywhere; color:#654d8e }
+.row.delayed .switch { padding-block:10px }

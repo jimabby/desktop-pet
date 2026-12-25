@@ -282,6 +282,66 @@ app.whenReady().then(async () => {
     assert(!firstSnapshot.sessions.some(s => 'link' in s));
     const oldId = firstSnapshot.prompts.find(p => p.session === 'a').jumpId;
 
+// Keep OS windows hidden even as we exercise the actual pet and popup IPC.
+    const pet = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/index.html'));
+    assert(pet && !pet.isVisible());
+    const keepHidden = (_event, w) => {
+      w.show = w.showInactive = () => {};
+      w.webContents.setAudioMuted(true);
+      w.webContents.setBackgroundThrottling(false);
+    };
+    keepHidden(null, pet);
+    app.on('browser-window-created', keepHidden);
+    const petRun = code => pet.webContents.executeJavaScript(code);
+    const bell = () => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/quick.html'));
+    const mini = code => bell().webContents.executeJavaScript(code);
+    const press = selector => mini('document.querySelector(' + JSON.stringify(selector) + ').click()');
+    const openBell = async () => {
+      await petRun("document.getElementById('quick-badge').click()");
+      await until('quick task list', async () => !!bell() && !bell().webContents.isLoadingMainFrame() &&
+        (await mini("!!document.querySelector('.row')")));
+      assert(!bell().isVisible());
+    };
+    assert((await run("window.statsAPI.action({type:'presentation',enabled:false})")).ok);
+    await until('pet shows the waiting count', () => petRun("document.querySelector('#quick-badge span').textContent==='2'"));
+    await openBell();
+    assert.deepEqual(await mini("[...document.querySelectorAll('.confirm strong')].map(s=>s.textContent)"), ['Alpha','Beta']);
+    assert(!await mini("document.body.textContent.includes('private-')"));
+    await press('#attention');
+    assert.equal(await mini("document.querySelectorAll('.row').length"), 2);
+    void mini("window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown'}))");
+    assert.equal(await mini("document.activeElement.querySelector('strong').textContent"), 'Alpha');
+    void mini("window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown'}))");
+    assert.equal(await mini("document.activeElement.querySelector('strong').textContent"), 'Beta');
+    await press('.confirm .later');
+    await until('only Beta waits', () => mini("document.querySelectorAll('.confirm').length===1 && document.querySelector('.confirm strong').textContent==='Beta'"));
+    const pausedAlpha = (await snapshot()).prompts.find(p => p.session === 'a');
+    assert(pausedAlpha.snoozedUntil > Date.now() && !pausedAlpha.acked);
+    assert(!(await snapshot()).prompts.find(p => p.session === 'b').snoozedUntil);
+    await press('#delayed');
+    assert.equal(await mini("document.querySelector('.delayed strong').textContent"), 'Alpha');
+    assert.match(await mini("document.querySelector('.delayed small').textContent"), /5/);
+    assert(await mini("window.quick.choose('wake','test|a',-1)"), 'A stale row should be rejected');
+    assert.equal((await snapshot()).prompts.find(p => p.session === 'a').snoozedUntil, pausedAlpha.snoozedUntil);
+    await press('.delayed .later');
+    await until('early return', () => mini("!document.querySelector('.delayed')"));
+    await until('resumed badge', () => petRun("document.querySelector('#quick-badge span').textContent==='2'"));
+    await press('#all');
+    await press('#compact');
+    await until('badge only', () => petRun("document.querySelector('#bubble').classList.contains('hidden') && document.querySelector('#quick-badge').dataset.quiet==='true'"));
+    await press('#compact');
+    await until('bubble restored', () => petRun("!document.querySelector('#bubble').classList.contains('hidden')"));
+    await press('.confirm .switch');
+    await until('quick retry', () => mini("!!document.querySelector('#alert').textContent && !!document.querySelector('.confirm .switch:not(:disabled)')"));
+    assert((await snapshot()).prompts.every(p => !p.acked));
+    assert.equal(opened.pop(),alpha.link);
+    void mini("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))").catch(() => {});
+    await until('escape closes quick panel', () => !bell());
+    await openBell();
+    void mini("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))").catch(() => {});
+    await until('panel reopens and closes', () => !bell());
+    console.log('PASS real pet bell, task filters, arrows, snooze, stale and early wake, badge mode, retry and Escape');
+
     await loadTasks({lang:'zh-CN'});
     assert(await run("document.getElementById('task-board').offsetHeight > 0"), 'Active work selects the task list by default');
     assert.match(await run("document.getElementById('task-counts').textContent"), /2 项待确认.*1 项运行中/);

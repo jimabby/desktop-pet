@@ -649,10 +649,10 @@ function acknowledgeConfirm(key, snoozeMs = 0) {
 ipcMain.on('confirm:ack', (_e, key) => {
   if (typeof key === 'string') acknowledgeConfirm(key);
 });
-function wakeSnoozedConfirms() {
+function wakeSnoozedConfirms(forceKey = null) {
   let woke = false;
   for (const [key, c] of openConfirms) {
-    if (!c.snoozedUntil || c.snoozedUntil > Date.now()) continue;
+    if (!c.snoozedUntil || (key !== forceKey && c.snoozedUntil > Date.now())) continue;
     c.snoozedUntil = 0;
     woke = true;
     if (win && !win.isDestroyed()) win.webContents.send('ai-state', {
@@ -2015,7 +2015,7 @@ if (!app.requestSingleInstanceLock()) {
     tasks = createTaskManager({ store, sessions, openConfirms, acknowledgeConfirm, shell, ui, changed: pushActivity });
     quick = require('./quick-tasks').installQuickTasks({
       BrowserWindow, ipcMain, screen, getPet: () => win, tasks, store, ui, sourceLabel,
-      openConfirms, acknowledgeConfirm, openStats, pushSettings
+      openConfirms, acknowledgeConfirm, wakeSnoozedConfirms, openStats, pushSettings
     });
     installCompanion({ tasks, ui, app, ipcMain, dialog, clipboard, nativeImage, BrowserWindow, screen, store, sessions, openConfirms,
       getWindow: () => win, getStatsWindow: () => statsWin, activityReport, settingsPayload,

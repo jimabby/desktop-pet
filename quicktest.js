@@ -19,3 +19,12 @@ for(const area of [{x:-1440,y:32,width:1440,height:868},{x:0,y:0,width:320,heigh
   }
 }
 console.log('PASS quick task queue, labels, snooze, overflow and placement');
+assert.equal(q.delayedCount,1);
+assert.equal(q.delayed[0].until,88);
+assert.equal(q.delayed[0].key,'d');
+assert(!JSON.stringify(q.delayed).includes('private'));
+assert.equal(queue(view,88).delayedCount,0);
+assert.deepEqual(queue({sessions:[],prompts:[
+  {...prompt,key:'a',snoozedUntil:150},{...prompt,key:'b',snoozedUntil:101}
+]},100).delayed.map(r=>r.key), ['b','a']);
+console.log('PASS upcoming reminders, independent counts and wake boundary');
