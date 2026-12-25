@@ -32,8 +32,8 @@ app.whenReady().then(async () => {
   const errors = [];
   const win = new BrowserWindow({
     show: false,
-    width: 650,
-    height: 900,
+    width: 480,
+    height: 760,
     webPreferences: {
       preload: path.join(__dirname, '../src/stats-preload.js'),
       contextIsolation: true,
@@ -71,6 +71,34 @@ app.whenReady().then(async () => {
         "document.getElementById('companion').textContent.includes('Sessions & prompts')"
       )
     );
+    const visit = page => run("document.querySelector('nav [data-page=" + page + "]').click()");
+    assert(await run("document.getElementById('garden').offsetHeight > 0"));
+    assert.equal(await run("document.querySelectorAll('#flowers .missing').length"), 7);
+    await run("document.querySelector('[data-kind=pet]').click()");
+    await pause(150);
+    await run("document.querySelector('[data-kind=treat]').click()");
+    await pause(400);
+    assert.equal((await run('window.statsAPI.companion()')).garden.blooms,1);
+    assert.equal(await run("document.querySelectorAll('#flowers .missing').length"),6);
+    assert.equal(await run("document.querySelectorAll('#care-actions .cared').length"),2);
+    assert(await run("document.querySelector('#bloom').children.length > 0"));
+    win.setSize(360,650);
+    await pause(200);
+    for (const tab of ['garden','setup','inbox','activity']) {
+      await visit(tab);
+      assert(await run("document.documentElement.scrollWidth <= innerWidth"),tab+' overflow');
+    }
+    win.setSize(480,760);
+    await visit('garden');
+    await pause(350);
+    fs.writeFileSync(path.join(scratch,'garden.png'), (await win.webContents.capturePage()).toPNG());
+    console.log('Garden screenshot:', path.join(scratch, 'garden.png'));
+    await visit('setup');
+    await run("[...document.querySelectorAll('button')].find(b=>b.textContent==='Show terminal command').click()");
+    await pause(200);
+    assert(await run('!!document.querySelector("#companion textarea")'));
+    await visit('inbox');
+    assert(await run('!document.querySelector("#companion textarea")'));
     const post = (body) =>
       new Promise((resolve, reject) => {
         const req = http.request(
@@ -128,6 +156,7 @@ app.whenReady().then(async () => {
     );
     await pause(300);
     assert((await run('window.statsAPI.companion()')).prompts[0].acked);
+    await visit('setup');
     await run(
       "[...document.querySelectorAll('button')].find(b=>b.textContent==='Test connection').click()"
     );
@@ -137,6 +166,7 @@ app.whenReady().then(async () => {
         "document.getElementById('companion-status').textContent.includes('passed')"
       )
     );
+    await visit('inbox');
     await run(
       "[...document.querySelectorAll('button')].find(b=>b.textContent==='15m quiet').click()"
     );
@@ -168,6 +198,7 @@ app.whenReady().then(async () => {
     assert.equal((await run('window.statsAPI.companion()')).perch, true);
     await pause(200);
 
+    await visit('setup');
     // Refreshes must preserve position drafts and keep diagnostics updating.
     await run(`const controls=document.querySelectorAll('#companion select'); controls[1].value='top-left'; controls[1].dispatchEvent(new Event('change')); document.querySelector('#companion button').focus();`);
     await pause(3400);
@@ -184,6 +215,7 @@ app.whenReady().then(async () => {
     const png = await edit(`(() => {const c=document.createElement('canvas');c.width=4;c.height=4;const x=c.getContext('2d');x.fillStyle='red';x.fillRect(0,0,4,4);return c.toDataURL().split(',')[1];})()`);
     const spritePath=path.join(scratch,'test-sheet.png');fs.writeFileSync(spritePath,Buffer.from(png,'base64'));
     dialog.showOpenDialog=async()=>({canceled:false,filePaths:[spritePath]});
+    assert((await edit('window.settingsAPI.get()')).unlocked.includes('glasses'));
     assert((await edit('window.settingsAPI.pickSprite()')).ok);
     await edit("document.getElementById('spriteReset').click()"); await pause(250);
     assert.equal(await edit("document.getElementById('spriteEditor').hidden"),false);

@@ -8,6 +8,27 @@ is working**.
 > The built-in CSS character has expressive gestures and four skins. You can also
 > load a sprite sheet from Settings.
 
+## Pocket garden • 0.4.0 beta
+
+Right-click your pet and open **Companion center → Garden**. Pet, treat,
+play or finish a focus block. Two **different** activities on the same local
+day grow one flower. Seven flowers complete the collection, with no streak to
+lose. Glasses, a cap, headphones, a scarf and a crown become available at 1,
+2, 3, 5 and 7 blooms. Existing task-based unlocks still work. Use **Customize**
+to wear a reward. No integration or account is needed for the garden.
+
+**Inbox** holds waiting requests and presentation mode. **Activity** shows
+focus recaps and task history. **Setup** contains the connection test, screen
+position and backups. Leaving Setup clears the displayed command. Never share
+screenshots showing the command or a token. Garden progress is local and
+included in settings backups. This beta disables automatic updates. New
+profiles default to low power on battery.
+
+右键桌宠，打开**小花园 · 伙伴中心**。摸摸、喂食、玩耍或完成一次专注，
+同一天任选两种互动，就能开出一朵花。点击**装扮**试戴新配饰。
+不接 AI 也能集齐七朵花。休息几天不会丢掉进度。
+演示时可到**消息**页开启隐藏。要退出，请使用菜单栏或托盘图标。
+
 ## Features
 
 - Transparent, frameless, always-on-top window
@@ -81,7 +102,7 @@ is working**.
 - **AI integration** via a tiny local control server + Claude Code hooks
 - **Token auth by default** — a secret is generated on first run so no web page
   you have loaded can puppet your pet
-- **Auto-update** for packaged builds published with an update channel
+- **Auto-update** for stable packaged builds published with an update channel
 
 ## Companion center
 
@@ -107,7 +128,7 @@ Activity window now includes:
   Work, Play, and Minimal provide presets; save your own current appearance,
   size, sound, and movement preferences into any of those slots.
 - **Backup & export**: versioned settings backups include profiles, affection,
-  and managed sprite art. Tokens, login state, task history, and live sessions
+  garden progress and managed sprite art. Tokens, login state, task history, and live sessions
   are excluded. Restore validates the file and backs up the existing config
   before applying it. Export today’s per-assistant statistics or the current/
   recent session list as CSV. Session rows are retained in memory for up to an

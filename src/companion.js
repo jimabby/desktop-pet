@@ -5,6 +5,7 @@ const http = require('http');
 const { decodeSprite } = require('./sprite-image');
 const { removeManagedSprite } = require('./sprite-config');
 const crypto = require('crypto');
+const { sanitizeGarden, gardenToday } = require('./garden');
 
 const PROFILE_KEYS = [
   'scale',
@@ -32,6 +33,7 @@ const BACKUP_KEYS = [
   'hotkey',
   'confirmHotkey',
   'affection',
+  'garden',
   'profiles'
 ];
 const PRESETS = {
@@ -78,7 +80,9 @@ function safeSettings(input) {
   for (const key of BACKUP_KEYS) {
     const v = input[key];
     if (v === undefined) continue;
-    if (enums[key]) {
+    if (key === 'garden') {
+      if (v && typeof v === 'object' && !Array.isArray(v)) out.garden = sanitizeGarden(v);
+    } else if (enums[key]) {
       if (enums[key].includes(v)) out[key] = v;
     } else if (
       [
@@ -139,8 +143,8 @@ function csvCell(v) {
 function installCompanion(c) {
   const { app, ipcMain, dialog, nativeImage, screen, store } = c;
   let toyTimer = null,
-    toyEnd = 0,
-    lastAffection = 0;
+    toyEnd = 0;
+  const lastCare = new Map();
   const parent = () => c.getStatsWindow() || c.getWindow();
   const snapshot = (keys) =>
     Object.fromEntries(keys.map((k) => [k, store.get(k)]));
@@ -154,9 +158,12 @@ function installCompanion(c) {
     clearInterval(toyTimer);
     toyTimer = null;
   }
-  function affection(amount) {
-    if (Date.now() - lastAffection < 1000) return;
-    lastAffection = Date.now();
+  function affection(kind, amount) {
+    const now = Date.now();
+    const elapsed = now - (lastCare.get(kind) ?? -Infinity);
+    if (elapsed >= 0 && elapsed < 1000) return false;
+    lastCare.set(kind, now);
+    c.recordCare(kind);
     const before = store.get('affection') || 0,
       after = before + amount;
     store.set('affection', after);
@@ -171,8 +178,9 @@ function installCompanion(c) {
       }
     }
     c.pushActivity();
+    return true;
   }
-  ipcMain.on('pet:affection', () => affection(1));
+  ipcMain.on('pet:affection', () => affection('pet', 1));
   function place() {
     const win = c.getWindow();
     if (!win) return;
@@ -211,6 +219,12 @@ function installCompanion(c) {
       quietFocus: store.get('quietFocus'),
       presentation: store.get('presentation'),
       affection: points,
+      petName: store.get('name') || '',
+      petSkin: store.get('skin'),
+      unlocked: c.unlockedCosmetics(),
+      garden: gardenToday(store.get('garden')),
+      focus: c.getFocus(),
+      workMinutes: store.get('focus').work,
       bond:
         points >= 100
           ? 'Best friends'
@@ -370,10 +384,21 @@ function installCompanion(c) {
       store.set('presentation', enabled);
       if (!enabled && !store.get('presentationWasHidden')) c.showPet();
       refresh();
+    } else if (a.type === 'settings') {
+      c.openSettings();
+      return {};
+    } else if (a.type === 'focusStart') {
+      if (!c.isFocusing()) c.startFocus();
+    } else if (a.type === 'focusStop') {
+      // A timer can roll over while the button is on screen.
+      if (c.getFocus()?.endsAt === a.endsAt && c.isFocusing()) c.stopFocus();
+    } else if (a.type === 'pet') {
+      if (affection('pet', 1)) c.doTrick('wave');
     } else if (a.type === 'treat') {
-      affection(3);
+      if (!affection('treat', 3)) return { message: 'Still chewing! Give me a second.' };
       c.doTrick('kiss');
-      c.notice('a treat! thank you 💕');
+      if (!c.inQuietHours()) c.notice('a treat! thank you 💕');
+      return { message: 'Treat enjoyed! +3 affection' };
     } else if (a.type === 'toy') {
       if (toyTimer) stopToy();
       else {
@@ -415,7 +440,7 @@ function installCompanion(c) {
           });
           c.savePosition();
         }, 80);
-        affection(2);
+        affection('play', 2);
         c.notice('move your cursor — I’ll chase it! 🧶');
       }
     } else if (a.type === 'position') {
@@ -476,6 +501,14 @@ function installCompanion(c) {
       const backup = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8'));
       if (backup.version !== 1) throw new Error('Unsupported backup version');
       const settings = safeSettings(backup.settings);
+      // Restoring an older preferences file must never revoke a garden reward.
+      if (settings.garden) {
+        const local = gardenToday(store.get('garden'));
+        const saved = gardenToday(settings.garden);
+        const keepLocal = local.blooms > saved.blooms ||
+          (local.blooms === saved.blooms && local.care.length >= saved.care.length);
+        settings.garden = { ...(keepLocal ? local : saved), blooms: Math.max(local.blooms, saved.blooms) };
+      }
       let sprite = null,
         bytes = null;
       if (backup.sprite) {

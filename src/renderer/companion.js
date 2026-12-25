@@ -4,6 +4,13 @@
   const status = document.getElementById('companion-status');
   let current;
   let setupCommand = '';
+  window.addEventListener('forget-command', () => {
+    if (!setupCommand) return;
+    setupCommand = '';
+    const setup = sections.get('Connect an integration');
+    setup?.querySelector('textarea')?.remove();
+    setup?.querySelector('button[data-action*=copySetupCommand]')?.remove();
+  });
   let resetPosition = false;
   const sections = new Map();
   let displaySignature = '';
@@ -17,7 +24,7 @@
       try {
         const r = await window.statsAPI.action(action());
         if (r.command) setupCommand = r.command;
-        status.textContent = r.ok
+        status.textContent = r.cancelled ? 'Cancelled' : r.ok
           ? r.message || 'Saved'
           : r.error || 'Could not complete action';
         if (r.ok && ['position','loadProfile','restore'].includes(action().type)) resetPosition = true;
@@ -33,6 +40,8 @@
   function section(title) {
     const s = sections.get(title) || document.createElement('section'),
       h = document.createElement('h2');
+    s.dataset.page = title === 'Sessions & prompts' || title === 'Quiet & presentation'
+      ? 'inbox' : title === 'Focus recaps' ? 'activity' : 'setup';
     if (!sections.has(title)) { sections.set(title, s); hub.append(s); }
     if (title === 'Perch & profiles' && s.children.length && !resetPosition) return s;
     s.replaceChildren();
@@ -161,18 +170,6 @@
         () => ({ type: 'presentation', enabled: !current.presentation })
       )
     );
-    const play = section('Your companion');
-    line(play, `${data.bond} · ${data.affection} affection points`);
-    line(
-      play,
-      'Petting earns affection. Treats and play earn extra points; affection never decays.'
-    );
-    play.append(
-      button('Give a treat', () => ({ type: 'treat' })),
-      button(data.toy ? 'Stop toy' : 'Chase cursor toy · 20s', () => ({
-        type: 'toy'
-      }))
-    );
     const positions = section('Perch & profiles');
     if (positions.children.length === 1 || resetPosition) {
       resetPosition = false;
@@ -228,6 +225,7 @@
       button('Export today as CSV', () => ({ type: 'csv' })),
       button('Export sessions as CSV', () => ({ type: 'sessionCsv' }))
     );
+    pocket.render(data);
     if (focusedAction)
       [...hub.querySelectorAll('button')]
         .find((b) => b.dataset.action === focusedAction)
@@ -247,8 +245,9 @@
     );
   }
   let refreshing = false;
+  let pending = false;
   async function refresh() {
-    if (refreshing) return;
+    if (refreshing) { pending = true; return; }
     refreshing = true;
     try {
       render(await window.statsAPI.companion());
@@ -260,8 +259,12 @@
       status.textContent = e.message;
     } finally {
       refreshing = false;
+      if (pending) { pending = false; refresh(); }
     }
   }
+  window.statsAPI.onGardenChange(refresh);
+  window.addEventListener('care-refresh', refresh);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
   refresh();
   setInterval(() => {
     if (!document.hidden) refresh();

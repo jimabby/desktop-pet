@@ -157,14 +157,14 @@ app.whenReady().then(async () => {
       if (await settings.webContents.executeJavaScript("document.getElementById('model-preview').dataset.modelStatus === 'ready'")) break;
       await pause(100);
     }
-    await settings.webContents.executeJavaScript("[...document.querySelectorAll('#skins .chip')].find(e => e.textContent.includes('Puppy')).click()");
+    await settings.webContents.executeJavaScript("[...document.querySelectorAll('#skins .chip')].find(e => e.dataset.skin === 'puppy').click()");
     await pause(1000);
     assert.equal(chosen, 'puppy');
     assert(await settings.webContents.executeJavaScript("document.getElementById('model-preview').classList.contains('skin-puppy') && document.getElementById('model-preview').dataset.modelStatus === 'ready'"));
-    await settings.webContents.executeJavaScript("document.querySelector('#swatches [aria-label=pink]').click(); [...document.querySelectorAll('#cosmetics .chip')].find(e => e.textContent === 'Bow tie').click()");
+    await settings.webContents.executeJavaScript("document.querySelector('#swatches [aria-label=pink]').click(); [...document.querySelectorAll('#cosmetics .chip')].find(e => e.dataset.cosmetic === 'bowtie').click()");
     await pause(250);
     assert(await settings.webContents.executeJavaScript("document.getElementById('model-preview').classList.contains('cosmetic-bowtie') && getComputedStyle(document.getElementById('model-preview')).getPropertyValue('--model-fur').trim() === '#ffc2d6'"));
-    assert(await settings.webContents.executeJavaScript("[...document.querySelectorAll('#cosmetics .chip')].find(e => e.textContent.startsWith('Crown')).getAttribute('aria-disabled') === 'true'"));
+    assert(await settings.webContents.executeJavaScript("[...document.querySelectorAll('#cosmetics .chip')].find(e => e.dataset.cosmetic === 'crown').getAttribute('aria-disabled') === 'true'"));
     assert.deepEqual(saves.find(c => c.color), { color: 'pink' }, 'a click must save only its own field');
     // A change made elsewhere (e.g. muting from the tray) shows up live.
     settings.webContents.send('settings:changed', { name: 'Mochi', skin: 'puppy', color: 'pink', muted: true,

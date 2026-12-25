@@ -13,14 +13,38 @@ $('model-preview').addEventListener('model-error', () => {
   $('model-hint').textContent = '3D preview could not load. The drawn pet is still available; try reopening Settings.';
 });
 
+const zh = navigator.language.startsWith('zh');
+if (zh) {
+  document.documentElement.lang = 'zh-CN';
+  const labels = new Map(Object.entries({
+    'Pet settings':'桌宠设置', 'Name':'名字', 'Color':'颜色', 'Appearance':'外观', 'Skin':'伙伴', 'Cosmetic':'装扮',
+    'Behavior':'互动', 'Sound effects':'音效', 'Low-power animation':'省电动画', 'Use low power on battery':'使用电池时自动省电',
+    'Lower idle frame rate, still sleeping poses, and no spontaneous wandering.':'降低待机帧率，睡觉时保持静止，关闭自主漫步。',
+    'Time-of-day tint':'随时间改变色调', 'Wander on its own':'自主漫步', 'Throw physics':'抛掷和弹跳',
+    'Notify when hidden':'隐藏时发送通知', 'Quiet hours':'免打扰时间', 'Do not disturb':'免打扰', 'From':'从', 'To':'至',
+    'Focus (Pomodoro)':'番茄钟', 'Work (min)':'专注（分钟）', 'Break (min)':'休息（分钟）', 'Advanced':'高级设置',
+    'Show/hide shortcut':'显示或隐藏快捷键', 'Answer-confirm shortcut':'查看等待确认的任务', 'Control-server token':'本地控制令牌',
+    'Regenerate':'重新生成', 'Connection':'连接', 'Check for updates on launch':'启动时检查更新',
+    'Sprite art':'自定义动画', 'Choose image…':'选择图片…', 'Use drawn pet':'使用内置形象',
+    'Columns':'列数', 'Rows':'行数', 'Preview mood':'预览心情', 'Done':'完成',
+    'Install Claude Code hooks…':'安装 Claude Code 钩子…'
+  }));
+  for (const el of document.querySelectorAll('h1,h2,label,.toggle span,button,.hint')) {
+    const first = el.firstChild;
+    if (first?.nodeType === Node.TEXT_NODE && labels.has(first.data.trim())) first.data = labels.get(first.data.trim());
+  }
+  nameInput.placeholder = '比如，糯米';
+}
 let cfg = {};
 let palette = {};
 let selectedColor = 'green';
 let selectedSkin = 'slime';
 let selectedCosmetic = 'none';
 
-const SKIN_LABELS = { slime: 'Slime', kitten: 'Kitten 3D · 小猫', puppy: 'Puppy 3D · 小狗' };
-const COSMETIC_LABELS = {
+const SKIN_LABELS = zh ? { slime:'小豆芽', kitten:'3D 小猫', puppy:'3D 小狗' } : { slime: 'Slime', kitten: 'Kitten 3D · 小猫', puppy: 'Puppy 3D · 小狗' };
+const COSMETIC_LABELS = zh ? {
+  none: '无', glasses:'眼镜', scarf:'围巾', headphones:'耳机', crown:'王冠', bowtie:'领结', flower:'花朵', cap:'帽子'
+} : {
   none: 'None', glasses: 'Glasses', scarf: 'Scarf', headphones: 'Headphones', crown: 'Crown', bowtie: 'Bow tie', flower: 'Flower', cap: 'Cap'
 };
 
@@ -59,7 +83,9 @@ function renderPreview() {
   $('model-hint').textContent = ['kitten', 'puppy'].includes(selectedSkin)
     ? 'Colors tint the fur; Natural restores the original coat. Accessories follow the character as it moves. Custom sprite art overrides the desktop character.'
     : 'Kitten 3D / Puppy 3D: articulated Blender characters with moving ears, paws and tails.';
-  previewName.textContent = nameInput.value.trim() || 'your companion';
+  if (zh) $('model-hint').textContent = selectedSkin === 'slime'
+    ? '也可以试试会摇尾巴的 3D 猫狗。' : '颜色会改变毛色。选择原色恢复默认外观，自定义动画会覆盖桌宠形象。';
+  previewName.textContent = nameInput.value.trim() || (zh ? '我的小伙伴' : 'your companion');
 }
 
 function renderSwatches() {
@@ -68,7 +94,7 @@ function renderSwatches() {
     const sw = document.createElement('div');
     sw.className = 'swatch' + (key === selectedColor ? ' selected' : '');
     sw.style.background = blobGradient(stops);
-    sw.title = key;
+    sw.title = zh && key === 'natural' ? '原色' : key;
     sw.setAttribute('aria-label', key);
     makePressable(sw, () => {
       selectedColor = key;
@@ -86,6 +112,7 @@ function renderSkins() {
   (cfg.skins || ['slime']).forEach((key) => {
     const chip = document.createElement('div');
     chip.className = 'chip' + (key === selectedSkin ? ' selected' : '');
+    chip.dataset.skin = key;
     chip.textContent = SKIN_LABELS[key] || key;
     makePressable(chip, () => {
       selectedSkin = key;
@@ -107,11 +134,15 @@ function renderCosmetics() {
     const chip = document.createElement('div');
     chip.className =
       'chip' + (key === selectedCosmetic ? ' selected' : '') + (isUnlocked ? '' : ' locked');
+    chip.dataset.cosmetic = key;
     chip.textContent = COSMETIC_LABELS[key] || key;
     if (!isUnlocked) {
       const lock = document.createElement('span');
       lock.className = 'lock';
-      lock.textContent = `🔒 ${unlocks[key]} tasks`;
+      const flowers = cfg.bloomUnlocks?.[key];
+      lock.textContent = `🔒 ${unlocks[key]} tasks` +
+        (flowers ? ` or ${flowers} bloom${flowers === 1 ? '' : 's'}` : '');
+      if (zh) lock.textContent = '🔒 '+unlocks[key]+' 个任务'+(flowers ? ' 或 '+flowers+' 朵花' : '');
       chip.appendChild(lock);
     }
     makePressable(chip, () => {
@@ -123,7 +154,7 @@ function renderCosmetics() {
     }, { disabled: !isUnlocked, selected: key === selectedCosmetic });
     cosmeticsEl.appendChild(chip);
   });
-  lifetimeEl.textContent = `· ${cfg.lifetimeTasks || 0} done so far`;
+  lifetimeEl.textContent = zh ? ' · '+(cfg.lifetimeTasks || 0)+' 个任务 · '+(cfg.blooms || 0)+' 朵花' : `· ${cfg.lifetimeTasks || 0} tasks · ${cfg.blooms || 0} flowers`;
 }
 
 // Each control saves only its own value. Sending the whole form would let a
@@ -292,7 +323,8 @@ function applyConfig(next) {
 
   if (!cfg.canAutoUpdate) {
     $('autoUpdate').disabled = true;
-    $('autoUpdateHint').textContent = 'Only available in a packaged, published build.';
+    $('autoUpdate').checked = false;
+    $('autoUpdateHint').textContent = 'Automatic updates are disabled in preview and development builds.';
   }
 
   $('hooksStatus').textContent = cfg.hooksInstalled

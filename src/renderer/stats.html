@@ -80,8 +80,97 @@
     <link rel="stylesheet" href="companion.css" />
   </head>
   <body>
-    <h1>🐾 Companion center</h1>
+
+    <header>
+      <h1><svg width="26" height="26" viewBox="0 0 30 30" aria-hidden="true">
+        <rect width="30" height="30" rx="9" fill="#235342"/>
+        <path fill="#d4f3a6" d="M15 22C4 20 6 8 6 8s10-1 10 10c1-12 9-12 9-12s2 15-10 16Z"/>
+        <circle cx="15" cy="22" r="2" fill="#fff6bd"/>
+      </svg>Desktop Pet</h1>
+      <button id="customize" type="button">Customize</button>
+    </header>
+    <nav aria-label="Companion center">
+      <button data-page="garden">Garden</button>
+      <button data-page="inbox">Inbox<span id="waiting"></span></button>
+      <button data-page="activity">Activity</button>
+      <button data-page="setup">Setup</button>
+    </nav>
+    <main id="garden">
+      <div class="meadow">
+        <div class="greeting">
+          <div id="daylight">POCKET GARDEN</div>
+          <strong id="pet-title">Little Sprout</strong>
+          <div id="bond"></div>
+        </div>
+        <svg id="scene" viewBox="0 0 440 192" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+          <defs>
+            <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#bce6e4"/><stop offset=".78" stop-color="#fcf5bc"/></linearGradient>
+            <linearGradient id="lime" x2=".15" y2="1"><stop stop-color="#d3f899"/><stop offset="1" stop-color="#80d492"/></linearGradient>
+            <g id="cloud" fill="#fffdf0" opacity=".83"><path d="M0 0a12 10 0 0 1 14-9c4-22 35-26 42 0q15-1 16 9Z"/></g>
+            <g id="grass" stroke="#518a64" stroke-width="3" stroke-linecap="round"><path d="M0 0l-4-5m10 5 2-7"/></g>
+            <g id="daisy" fill="#fffee4"><circle r="4" cy="-4"/><circle r="4" cx="-4"/><circle r="4" cx="4"/><circle r="4" cy="4"/><circle r="3.5" fill="#f6b831"/></g>
+          </defs>
+          <path fill="url(#sky)" d="M0 0h440v192H0z"/>
+          <circle cx="371" cy="43" r="39" fill="#fff8c4" opacity=".5"/>
+          <circle cx="371" cy="43" r="28" fill="#fffbc3"/>
+          <use href="#cloud" x="264" y="42"/><use href="#cloud" x="396" y="73"/>
+          <path fill="#a6d2a4" d="M0 139Q85 92 170 129T311 122Q390 77 440 99V192H0"/>
+          <path fill="#76b591" d="M0 164Q45 119 137 148Q195 106 265 138L440 142V192H0Z"/>
+          <g stroke="#518a64" stroke-width="4" fill="#77bb75"><path d="M415 140V99"/><path d="M399 112Q381 108 396 82Q401 58 416 63Q429 62 436 86Q453 116 419 114Z"/></g>
+          <path fill="#bada7f" d="M0 146Q110 124 218 147Q335 123 440 142V192H0"/>
+          <path fill="#a6d16e" d="M0 169Q148 149 223 172Q325 182 440 156V192H0"/>
+          <use href="#grass" x="65" y="153"/><use href="#grass" x="195" y="169"/><use href="#grass" x="374" y="179"/>
+          <use href="#daisy" x="37" y="167"/><use href="#daisy" x="151" y="154"/><use href="#daisy" x="393" y="155"/>
+          <ellipse cx="304" cy="158" rx="64" ry="9" fill="#739a57" opacity=".62"/>
+          <g id="friend" stroke="#244e40" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">
+            <g id="slime">
+              <path fill="#67ba71" d="M301 77Q276 76 273 53Q297 50 301 77Q305 51 330 51Q327 75 301 77"/>
+              <path fill="url(#lime)" d="M249 132Q253 72 301 74Q346 74 357 127Q367 162 309 157Q239 164 249 132Z"/>
+              <path fill="none" stroke="#f5ffdf" stroke-width="6" d="M268 101Q271 95 280 91"/>
+            </g>
+            <g id="kitten" visibility="hidden">
+              <path fill="#f4bd7c" d="M250 124L252 68Q253 60 260 64L283 80Q302 74 320 80L344 64Q351 60 351 70L354 127Q354 158 302 157Q248 158 250 124Z"/>
+              <path fill="#fff0ce" stroke="none" d="M262 130Q301 100 341 130Q333 153 302 153T262 130Z"/>
+              <path fill="none" d="M267 123l-23-3m23 10-24 5m93-12 24-3m-24 10 24 5"/>
+            </g>
+            <g id="puppy" visibility="hidden">
+              <path fill="#ffdfac" d="M251 121Q252 74 300 74T353 121Q354 159 301 157T251 121Z"/>
+              <path fill="#bf855d" d="M272 80Q257 72 242 98Q220 136 251 123ZM330 80Q347 72 362 98Q384 136 353 123Z"/>
+              <path d="M297 119h9l-4 4Z" fill="#244e40"/>
+            </g>
+            <g fill="#244e40" stroke="none">
+              <ellipse cx="282" cy="113" rx="5" ry="7"/><ellipse cx="322" cy="113" rx="5" ry="7"/>
+              <circle cx="281" cy="110" r="1.8" fill="white"/><circle cx="321" cy="110" r="1.8" fill="white"/>
+              <ellipse cx="272" cy="125" rx="8" ry="4.5" fill="#ffa989"/><ellipse cx="332" cy="125" rx="8" ry="4.5" fill="#ffa989"/>
+            </g>
+            <path fill="none" stroke-width="2.7" d="M294 124q3 7 8 1q5 6 8-1"/>
+          </g>
+          <g transform="translate(219 152)" stroke="#386245" stroke-linecap="round" stroke-width="3">
+            <g id="sprout" fill="#72bf6d"><path d="M0 3V-23M0-8Q-17-7-19-22Q0-22 0-8ZM0-10Q3-24 18-23Q17-9 0-10Z"/></g>
+            <ellipse id="seed" fill="#ab7951" cy="-2" rx="7" ry="4"/>
+            <g id="bloom" transform="translate(0 -30)" stroke-width="1.8"></g>
+          </g>
+        </svg>
+      </div>
+      <section class="care-panel">
+        <div class="headline"><h2 id="care-title">Today's flower</h2><b id="steps"></b></div>
+        <p id="care-hint" aria-live="polite"></p>
+        <div id="care-actions">
+          <button data-kind="pet"><svg viewBox="0 0 24 24"><path d="M12 21C8 17 2 14 2 8a5 5 0 0 1 10-1A5 5 0 0 1 22 8q0 6-10 13Z"/></svg><span>Pet</span></button>
+          <button data-kind="treat"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-10-9q-1 6 5 5q0 5 5 4Z"/><path d="M7 10h1m0 5h1m4 1h1"/></svg><span>Treat</span></button>
+          <button data-kind="play"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 11q6 3 10-8M4 16q9 1 14-10m-9 14q8-1 12-10"/></svg><span>Play</span></button>
+          <button data-kind="focus"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M10 2h4m-2 3V2m0 7v4l3 2"/></svg><span>Focus</span></button>
+        </div>
+        <p id="timer-detail"></p>
+      </section>
+      <section class="album">
+        <div class="headline"><h2 id="album-title">Flower collection</h2><b id="collected"></b></div>
+        <div id="flowers"></div>
+        <p id="reward"></p>
+      </section>
+    </main>
     <div id="companion"></div>
+    <div id="activity" hidden>
     <h2>Activity</h2>
 
     <div class="cards">
@@ -99,8 +188,10 @@
     <h2>Recent</h2>
     <ul id="events"></ul>
 
+    </div>
     <p id="companion-status" role="status" aria-live="polite"></p>
     <script src="stats.js"></script>
+    <script src="garden-ui.js"></script>
     <script src="companion.js"></script>
   </body>
 </html>

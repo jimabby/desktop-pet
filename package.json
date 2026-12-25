@@ -1,6 +1,6 @@
 {
   "name": "desktop-pet",
-  "version": "0.3.0",
+  "version": "0.4.0-beta.1",
   "description": "A cross-platform desktop pet that reacts when your AI assistant is working.",
   "main": "src/main.js",
   "bin": {
@@ -17,7 +17,7 @@
   "scripts": {
     "start": "node scripts/launch.js",
     "notify": "node hooks/pet-notify.js",
-    "test": "node pettest.js && node wiringtest.js && node renderertest.js && node sessiontest.js",
+    "test": "node pettest.js && node wiringtest.js && node renderertest.js && node sessiontest.js && node gardentest.js",
     "dist": "electron-builder",
     "dist:mac": "electron-builder --mac",
     "dist:win": "electron-builder --win",
@@ -34,7 +34,7 @@
     "test:renderer": "node renderertest.js",
     "test:ui": "npm run build:3d && node scripts/run-electron-test.js"
   },
-  "author": "",
+  "author": "jimabby",
   "license": "MIT",
   "devDependencies": {
     "electron": "^44.7.0",

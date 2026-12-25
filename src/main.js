@@ -10,6 +10,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { startControlServer, ALLOWED_LINK_SCHEMES } = require('./server');
+const { bloomUnlocks, earned, tend } = require('./garden');
 const { createStore } = require('./store');
 const { createSessions, eventOf, keyOf, leaseOf } = require('./sessions');
 const { installCompanion } = require('./companion');
@@ -227,6 +228,10 @@ ipcMain.on('pet-state', (_e, st) => {
   };
 });
 
+function chineseUI() {
+  return app.getLocale?.().startsWith('zh') || false;
+}
+
 function defaultPosition() {
   const d = screen.getPrimaryDisplay();
   const a = d.workArea || { x: 0, y: 0, ...d.workAreaSize };
@@ -291,7 +296,7 @@ function createWindow() {
     alwaysOnTop: true,
     hasShadow: false,
     fullscreenable: false,
-    show: !store.get('hidden'),
+    show: !store.get('hidden') && !store.get('presentation'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -330,10 +335,23 @@ function createWindow() {
   });
 }
 
-// Which cosmetics the user has earned, given their lifetime task count.
+// A cosmetic is unlocked by tasks or by caring for the pet on separate days.
 function unlockedCosmetics() {
-  const earned = store.get('lifetimeTasks') || 0;
-  return Object.keys(COSMETIC_UNLOCKS).filter((c) => earned >= COSMETIC_UNLOCKS[c]);
+  const tasks = store.get('lifetimeTasks') || 0;
+  const blooms = store.get('garden').blooms;
+  return Object.keys(COSMETIC_UNLOCKS).filter(c => earned(c, tasks, COSMETIC_UNLOCKS[c], blooms));
+}
+
+function recordCare(kind) {
+  const previous = store.get('garden');
+  const next = tend(previous, kind);
+  if (previous.day === next.day && previous.care.length === next.care.length) return;
+  store.set('garden', next);
+  if (next.blooms !== previous.blooms) {
+    pushSettingsWindow();
+    if (!inQuietHours()) notice(chineseUI() ? '小花园开花啦！' : 'A flower opened in your pocket garden!');
+  }
+  if (statsWin && !statsWin.isDestroyed()) statsWin.webContents.send('garden-change');
 }
 
 // The pet's appearance (name, color, skin, cosmetic, time-of-day) from the store.
@@ -447,7 +465,10 @@ function sendMorningGreeting() {
 
   const h = new Date().getHours();
   let msg;
-  if (h < 5) msg = 'still up? 🌙 a new day already';
+  if (!store.get('gardenHintSeen')) {
+    store.set('gardenHintSeen', true);
+    msg = chineseUI() ? '右键打开小花园，和我种朵花吧！' : 'Right-click → Companion center to grow a flower!';
+  } else if (h < 5) msg = 'still up? 🌙 a new day already';
   else if (total > 0) msg = `good morning! ${total} task${total > 1 ? 's' : ''} done yesterday 🌟`;
   else if (h < 12) msg = 'good morning! 🌅';
   else if (h < 17) msg = 'good afternoon! ☀️';
@@ -762,7 +783,7 @@ function bumpLifetime() {
   const after = before + 1;
   store.set('lifetimeTasks', after);
   for (const [name, need] of Object.entries(COSMETIC_UNLOCKS)) {
-    if (need > 0 && before < need && after >= need) {
+    if (after >= need && !earned(name, before, need, store.get('garden').blooms)) {
       notice(`unlocked the ${name}! 🎁 (tray ▸ Settings to wear it)`);
     }
   }
@@ -1048,7 +1069,7 @@ function togglePetVisible() {
 // Bring the pet back (tray, hotkey, notification click, second launch) with a
 // little hello and a summary of anything that happened while it was hidden.
 function showPet() {
-  if (!win || win.isDestroyed()) return;
+  if (!win || win.isDestroyed() || store.get('presentation')) return;
   const wasHidden = !win.isVisible();
   win.show();
   store.set('hidden', false);
@@ -1087,11 +1108,12 @@ function trickMenuItems() {
 function showPetMenu() {
   if (!win || win.isDestroyed()) return;
   Menu.buildFromTemplate([
+    { label: chineseUI() ? '小花园 · 伙伴中心…' : 'Companion center…', click: () => openStats() },
+    { type: 'separator' },
     ...trickMenuItems(),
     { type: 'separator' },
     { label: focusLabel(), click: toggleFocus },
-    { label: 'Activity…', click: openStats },
-    { label: 'Companion center…', click: openStats },
+    { label: chineseUI() ? '活动记录…' : 'Activity…', click: () => openStats('activity') },
     { label: 'Settings…', click: openSettings },
     { type: 'separator' },
     { label: 'Hide pet', click: togglePetVisible }
@@ -1125,6 +1147,7 @@ function focusDurations() {
 function finishFocusRecap(completed) {
   if (focusState?.phase !== 'work') return;
   sessions.tick();
+  if (completed) recordCare('focus');
   const recap = {startedAt:focusState.startedAt,endedAt:Math.min(Date.now(),focusState.endsAt),tasks:focusState.tasks,activeMs:focusState.activeMs,pending:openConfirms.size,completed};
   store.set('focusRecaps', [...(store.get('focusRecaps') || []), recap].slice(-10));
   pushActivity();
@@ -1241,7 +1264,7 @@ let updaterChecking = false;
 let updateReady = '';
 
 function canAutoUpdate() {
-  if (!app.isPackaged) return false;
+  if (!app.isPackaged || app.getVersion().includes('-')) return false;
   try {
     require.resolve('electron-updater');
     return true;
@@ -1311,14 +1334,18 @@ function installUpdateAndRestart() {
 // Activity window — the 7-day history and per-AI breakdown we already collect,
 // shown as an actual chart instead of a line of text in a tray submenu.
 // ---------------------------------------------------------------------------
-function openStats() {
+function openStats(page = 'garden') {
+  if (page !== 'activity') page = 'garden';
   if (statsWin && !statsWin.isDestroyed()) {
     statsWin.show();
     statsWin.focus();
+    statsWin.webContents.send('change-page', page);
     return;
   }
   statsWin = new BrowserWindow({
-    width: 460,
+    width: 480,
+    minWidth: 360,
+    minHeight: 410,
     height: 760,
     resizable: true,
     minimizable: false,
@@ -1332,7 +1359,7 @@ function openStats() {
       nodeIntegration: false
     }
   });
-  statsWin.loadFile(path.join(__dirname, 'renderer', 'stats.html'));
+  statsWin.loadFile(path.join(__dirname, 'renderer', 'stats.html'), { query: { page } });
   statsWin.once('ready-to-show', () => statsWin.show());
   statsWin.on('closed', () => (statsWin = null));
 }
@@ -1430,6 +1457,7 @@ function settingsPayload() {
     skins: SKINS,
     cosmetic: appearance().cosmetic,
     cosmeticUnlocks: COSMETIC_UNLOCKS,
+    bloomUnlocks, blooms: store.get('garden').blooms,
     unlocked: unlockedCosmetics(),
     lifetimeTasks: store.get('lifetimeTasks') || 0,
     timeOfDay: store.get('timeOfDay') !== false,
@@ -1831,14 +1859,15 @@ function buildTrayMenu() {
           enabled: false
         },
     { type: 'separator' },
-    { label: visible ? 'Hide pet' : 'Show pet', click: togglePetVisible },
+    { label: chineseUI() ? '小花园 · 伙伴中心…' : 'Companion center…', click: () => openStats() },
+    { label: store.get('presentation') ? (chineseUI() ? '演示模式已隐藏桌宠' : 'Hidden for presentation') : visible ? 'Hide pet' : 'Show pet',
+      enabled: !store.get('presentation'), click: togglePetVisible },
     { label: 'Wake / Poke', click: () => win && win.webContents.send('pet-click') },
     { label: 'Tricks', submenu: trickMenuItems() },
     { label: focusLabel(), click: toggleFocus },
     { label: 'Today', submenu: statsSubmenu() },
     { label: 'Recent', submenu: recentSubmenu() },
-    { label: 'Activity…', click: openStats },
-    { label: 'Companion center…', click: openStats },
+    { label: 'Activity…', click: () => openStats('activity') },
     { label: 'Settings…', click: openSettings },
     {
       label: 'Behavior',
@@ -1935,7 +1964,7 @@ function buildTrayMenu() {
           click: () => checkForUpdates({ interactive: true })
         },
     { type: 'separator' },
-    { label: 'Quit', click: () => app.quit() }
+    { label: chineseUI() ? '退出桌宠' : 'Quit', click: () => app.quit() }
   ]);
   tray.setContextMenu(menu);
 }
@@ -1979,7 +2008,9 @@ if (!app.requestSingleInstanceLock()) {
       acknowledgeConfirm, openLinkSafely, inQuietHours, getDiagnostics: () => diagnostics,
       effectiveToken, getPort: () => serverPort, stopFocus, isFocusing: () => !!focusState,
       showPet, hidePet: () => { if (win && win.isVisible()) togglePetVisible(); },
-      notice, doTrick, clampToScreen, registerHotkeys,
+      notice, doTrick, clampToScreen, registerHotkeys, recordCare, openSettings, unlockedCosmetics,
+      getFocus: () => focusState ? { phase: focusState.phase, endsAt: focusState.endsAt } : null,
+      startFocus: () => startFocusPhase('work'),
       canPlay: () => !isDragging && !moveAnim && !petState.busy && !petState.confirm && !petState.reducedMotion
     });
     let quietState = inQuietHours();

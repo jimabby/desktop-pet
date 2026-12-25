@@ -122,12 +122,26 @@
         border-radius: 9px;
         background: #fff;
       }
+      body { background:#f8f8f1; color:#203e37; }
+      h1 { font-size:18px; letter-spacing:-.45px; }
+      h2 { color:#376352; margin:21px 0 11px; font-size:12px; }
+      .preview { background:#e3f1dc; border-radius:16px; padding:14px; margin:12px 0 16px; overflow-wrap:anywhere; }
+      .hint, .chip .lock { color:#54685f; font-size:11px; line-height:1.45; }
+      label, .toggle, .toggle label { color:#314d45; }
+      .toggle label { margin:0; font-size:12.5px; }
+      button, .chip.selected { background:#255940; border-color:#255940; color:white; }
+      button:hover { background:#1c4832; }
+      .chip.locked { opacity:1; border-style:dashed; color:#566e66; }
+      input { accent-color:#255940; }
+      input:focus { border-color:#255940; }
+      .toggle input { flex-shrink:0; }
+      .row2 .field, .row3 .field { min-width:0; }
     </style>
     <link rel="stylesheet" href="cosmetics.css" />
     <link rel="stylesheet" href="models.css" />
   </head>
   <body>
-    <h1>🐾 Pet settings</h1>
+    <h1>Pet settings</h1>
 
     <div class="preview">
       <div class="blob" id="preview-blob"><div class="accessory-preview" aria-hidden="true">
