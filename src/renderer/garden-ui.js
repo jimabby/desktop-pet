@@ -34,12 +34,15 @@ const pocket = (() => {
   }
   let page;
   let timer;
+  let showingBloom = false;
   let state;
   let albumCount;
   let lastArt;
   function navigate(target) {
     if (!tabs.some(b => b.dataset.page === target)) target = 'garden';
     if (target !== page) {
+      clearTimeout(timer);
+      showingBloom = false;
       status.textContent = '';
       window.scrollTo(0,0);
     }
@@ -60,10 +63,17 @@ const pocket = (() => {
   byId('customize').textContent = t('Customize', '装扮');
   byId('album-title').textContent = t('Flower collection', '我的花册');
   byId('daylight').textContent = t('POCKET GARDEN', '口袋花园');
-  function report(text) {
+  function report(text, kind = 'care') {
+    // A care response can arrive on either side of the garden-change update.
+    // Keep the bloom visible in both orders, but always surface failures.
+    if (page !== 'garden' || (showingBloom && kind === 'care')) return;
     clearTimeout(timer);
+    showingBloom = kind === 'bloom';
     status.textContent = text;
-    timer = setTimeout(() => { if (status.textContent === text) status.textContent = ''; }, 4000);
+    timer = setTimeout(() => {
+      showingBloom = false;
+      if (status.textContent === text) status.textContent = '';
+    }, showingBloom ? 6000 : 4000);
   }
   async function act(button, action) {
     if (!state || button.disabled) return;
@@ -72,11 +82,11 @@ const pocket = (() => {
       const result = await window.statsAPI.action(action);
       if (!result.ok) report(zh && action.type === 'toy'
         ? '等我空闲再玩吧。请先关闭免打扰和减少动态效果。'
-        : t(result.error || 'Please try again', '操作失败，请稍后重试。'));
+        : t(result.error || 'Please try again', '操作失败，请稍后重试。'), 'error');
       else if (action.type === 'treat') report(result.message?.includes('+3') ? t('A happy nibble!  +3 affection','吃得好开心！亲密度 +3') : t('Still chewing…','还没吃完呢…'));
       else if (action.type === 'pet') report(t('A little pat for a little friend.','轻轻摸了摸小伙伴。'));
       if (action.type !== 'settings') window.dispatchEvent(new Event('care-refresh'));
-    } catch (e) { report(t(e.message, '暂时无法操作，请稍后重试。')); }
+    } catch (e) { report(t(e.message, '暂时无法操作，请稍后重试。'), 'error'); }
     finally { button.disabled = false; }
   }
   byId('customize').onclick = e => act(e.currentTarget, { type: 'settings' });
@@ -85,9 +95,10 @@ const pocket = (() => {
     if (!state) return;
     if (kind === 'focus') return act(b, state.focus
       ? {type:'focusStop',endsAt:state.focus.endsAt} : {type:'focusStart'});
-    act(b, {type:kind === 'play' ? 'toy' : kind});
+    return act(b, kind === 'play' ? {type:'toy', wantPlaying:!state.toy} : {type:kind});
   };
   function render(data) {
+    const previous = state?.garden;
     state = data;
     const { care, blooms: n } = data.garden;
     const done = care.length >= 2;
@@ -103,9 +114,11 @@ const pocket = (() => {
     byId('waiting').textContent = awaiting ? ' ' + awaiting : '';
     byId('care-title').textContent = done ? t(en + ' in bloom',cn+'开啦') : t('Grow a ' + en.toLowerCase(),'种一朵'+cn);
     byId('steps').textContent = done ? t('Bloomed ✓','已开花 ✓') : Math.min(2,care.length) + ' / 2';
-    byId('care-hint').textContent = done ? t('A new seed arrives tomorrow. Take a day off anytime.','明天会有新种子。偶尔休息，花也不会消失。')
+    const hint = done ? t('Flower #'+n+' bloomed. A new seed arrives tomorrow.', '第 '+n+' 朵花已开，明天会有新种子。')
       : care.length ? t('One more different activity and your flower opens.','再做一件不同的事，花就开了。')
       : t('Choose two different activities to grow today’s flower.','任选两种不同的互动，今天的花就会盛开。');
+    // Avoid repeating the same live announcement on every background poll.
+    if (byId('care-hint').textContent !== hint) byId('care-hint').textContent = hint;
     const art = [flower,Math.min(care.length,2)].join('-');
     if (art !== lastArt) {
       lastArt = art;
@@ -146,6 +159,12 @@ const pocket = (() => {
     }
     const next = prizes.find(([count],i)=>count>n && !data.unlocked.includes(cosmetics[i]));
     const today = done && prizes.find(([count]) => count === n);
+    if (done && previous && n === previous.blooms + 1) {
+      const result = today
+        ? t('Try '+today[1]+' in Customize.', '点「装扮」戴上'+today[2]+'。')
+        : t('You’ve grown '+n+' flowers.', '这是你的第 '+n+' 朵花。');
+      report(t(en+' bloomed! ', cn+'开啦！') + result, 'bloom');
+    }
     const prompt = next ? t('Grow '+(next[0]-n)+' more '+(next[0]-n===1?'flower':'flowers')+' to unlock '+next[1]+'.',
       '再开 '+(next[0]-n)+' 朵花解锁'+next[2]+'。') :
       t('Your wardrobe is complete!', '所有装扮已集齐！');

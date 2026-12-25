@@ -155,8 +155,12 @@ function installCompanion(c) {
     c.buildTrayMenu();
   }
   function stopToy() {
+    if (!toyTimer) return;
     clearInterval(toyTimer);
     toyTimer = null;
+    // The game can finish without another button press, e.g. during quiet hours.
+    const garden = c.getStatsWindow();
+    if (garden && !garden.isDestroyed()) garden.webContents.send('garden-change');
   }
   function affection(kind, amount) {
     const now = Date.now();
@@ -400,8 +404,11 @@ function installCompanion(c) {
       if (!c.inQuietHours()) c.notice(ui('a treat! thank you 💕', '好吃！谢谢你 💕'));
       return { message: 'Treat enjoyed! +3 affection' };
     } else if (a.type === 'toy') {
-      if (toyTimer) stopToy();
-      else {
+      // Older callers toggle. A garden button states its intent, so a late
+      // "Stop play" after the timer expires cannot start another game.
+      const wantPlaying = typeof a.wantPlaying === 'boolean' ? a.wantPlaying : !toyTimer;
+      if (!wantPlaying) stopToy();
+      else if (!toyTimer) {
         if (c.inQuietHours() || !c.canPlay())
           throw new Error(
             'Play is available when the pet is idle, with quiet mode and reduced motion off'
@@ -414,7 +421,7 @@ function installCompanion(c) {
             !win ||
             win.isDestroyed() ||
             !win.isVisible() ||
-            Date.now() > toyEnd ||
+            Date.now() >= toyEnd ||
             c.inQuietHours() ||
             !c.canPlay()
           ) {

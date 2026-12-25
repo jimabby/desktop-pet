@@ -370,6 +370,42 @@ require(path.resolve('src/main.js'));
   ok('two kinds of care in quick succession bloom once',(await companion()).garden.blooms===1);
   const dressed=await ipcHandlers.get('settings:get')();
   ok('garden unlock works without ten AI tasks', dressed.lifetimeTasks < 10 && dressed.unlocked.includes('glasses'));
+  // Capture the real chase callback and advance only its clock, avoiding a
+  // 20-second wait and keeping the test independent of local quiet hours.
+  set(null, {quiet:{enabled:false}});
+  trayItem('Companion center…').click();
+  const realInterval = global.setInterval, realNow = Date.now;
+  let chase;
+  try {
+    global.setInterval = (callback, ms, ...args) => {
+      if (ms === 80) chase = callback;
+      return realInterval(callback, ms, ...args);
+    };
+    const beforePlay = (await companion()).affection;
+    const startPlay = () => action({type:'toy', wantPlaying:true});
+    const stopPlay = () => action({type:'toy', wantPlaying:false});
+    await startPlay();
+    await startPlay();
+    const playing = await companion();
+    ok('duplicate start keeps one game and one reward', playing.toy && playing.affection === beforePlay + 2);
+    const messages = sent.length;
+    Date.now = () => realNow() + 20001;
+    chase();
+    ok('natural end refreshes the garden immediately', !(await companion()).toy &&
+      sent.slice(messages).some(([ch]) => ch === 'garden-change'));
+    await stopPlay();
+    await stopPlay();
+    const stopped = await companion();
+    ok('a late stop never restarts play or earns points', !stopped.toy && stopped.affection === playing.affection);
+    Date.now = realNow;
+    await action({type:'toy'});
+    ok('legacy toy calls still start play', (await companion()).toy);
+    await action({type:'toy'});
+    ok('legacy toy calls still stop play', !(await companion()).toy);
+  } finally {
+    global.setInterval = realInterval;
+    Date.now = realNow;
+  }
   set(null,{cosmetic:'glasses'});
   ok('the reward can be equipped',(await ipcHandlers.get('settings:get')()).cosmetic==='glasses');
   set(null,{wander:true,muted:false});
