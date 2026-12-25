@@ -2,7 +2,7 @@
 
 // Keep the pocket view small. No task text, URL, PID or absolute path is
 // needed for a switch. Delayed requests stay separate from the active count.
-function queue(snapshot, now) {
+function queue(snapshot, now, limit = 8) {
   const prompts = new Map(snapshot.prompts.map(p => [p.key, p]));
   const entries = [], delayed = [];
   const priority = { confirm: 0, error: 1, busy: 2, detected: 3, done: 4 };
@@ -27,22 +27,26 @@ function queue(snapshot, now) {
   entries.sort((a,b) => priority[a.status] - priority[b.status] ||
     (a.status === 'confirm' ? a.since - b.since : b.since - a.since));
   delayed.sort((a, b) => a.until - b.until);
-  return { count, errors, working, rows: entries.slice(0, 8), more: Math.max(0, entries.length - 8),
-    delayed: delayed.slice(0, 8), delayedCount: delayed.length };
+  return { count, errors, working, rows: entries.slice(0, limit), more: Math.max(0, entries.length - limit),
+    delayed: delayed.slice(0, limit), delayedCount: delayed.length };
 }
 
 function placement(pet, area) {
-  const width = Math.min(334, area.width), height = Math.min(448, area.height);
+  const width = Math.min(334, area.width), height = Math.min(486, area.height);
   const offset = Math.round(pet.width * .84);
   const right = pet.x + offset, left = pet.x + pet.width - offset - width;
-  const x = right + width <= area.x + area.width ? right : left;
-  const y = pet.y + pet.height - height;
+  const edge = area.x + area.width, bottom = area.y + area.height;
+  // Along the wider side, or above/below on a narrow, tall display.
+  const fits = right + width <= edge || left >= area.x;
+  const x = right + width <= edge || (left < area.x && edge - right > left + width - area.x) ? right : left;
+  const y = !fits && pet.y - height >= area.y ? pet.y - height :
+    !fits && pet.y + pet.height + height <= bottom ? pet.y + pet.height : pet.y + pet.height - height;
   return { width, height, x: Math.max(area.x, Math.min(x, area.x + area.width - width)),
     y: Math.max(area.y, Math.min(y, area.y + area.height - height)) };
 }
 
 function installQuickTasks({ BrowserWindow, ipcMain, screen, getPet, tasks, store, ui, sourceLabel,
-  openConfirms, acknowledgeConfirm, wakeSnoozedConfirms, openStats, pushSettings }) {
+  openConfirms, acknowledgeConfirm, wakeSnoozedConfirms, openStats, pushSettings, stopMotion }) {
   const path = require('path');
   let panel, lastBadge, lastPet, lastView;
   const allowed = () => !store.get('presentation') && !store.get('hidden');
@@ -50,7 +54,7 @@ function installQuickTasks({ BrowserWindow, ipcMain, screen, getPet, tasks, stor
   function refresh() {
     const pet = getPet();
     if (!pet || pet.isDestroyed() || !allowed()) { close(); lastBadge = null; return; }
-    const { count, working, errors, rows, more, delayed, delayedCount } = queue(tasks.snapshot({ refresh: false }), Date.now());
+    const { count, working, errors, rows, more, delayed, delayedCount } = queue(tasks.snapshot({ refresh: false }), Date.now(), panel ? Infinity : 0);
     const compact = !!store.get('compactAi');
     const badge = { count, working, errors, compact };
     const sig = JSON.stringify(badge);
@@ -68,6 +72,7 @@ function installQuickTasks({ BrowserWindow, ipcMain, screen, getPet, tasks, stor
     const pet = getPet();
     if (!pet || pet.isDestroyed() || e.sender !== pet.webContents || !allowed()) return;
     if (panel) { close(); return; }
+    stopMotion?.();
     const bounds = pet.getBounds();
     const p = new BrowserWindow({ ...placement(bounds, screen.getDisplayMatching(bounds).workArea),
       show: false, frame: false, transparent: true, resizable: false, fullscreenable: false,
@@ -76,7 +81,25 @@ function installQuickTasks({ BrowserWindow, ipcMain, screen, getPet, tasks, stor
         contextIsolation: true, nodeIntegration: false } });
     panel = p;
     p.setAlwaysOnTop(true, 'screen-saver');
-    p.on('closed', () => { if (panel === p) panel = null; });
+    const align = () => {
+      if (panel !== p || p.isDestroyed() || pet.isDestroyed()) return;
+      const b = pet.getBounds();
+      const next = placement(b, screen.getDisplayMatching(b).workArea);
+      const old = p.getBounds();
+      if (Object.keys(next).some(k => old[k] !== next[k])) p.setBounds(next);
+    };
+    pet.on('move', align);
+    pet.on('resize', align);
+    screen.on('display-metrics-changed', align);
+    screen.on('display-removed', align);
+    p.on('closed', () => {
+      pet.removeListener('move', align);
+      pet.removeListener('resize', align);
+      screen.removeListener('display-metrics-changed', align);
+      screen.removeListener('display-removed', align);
+      lastView = null;
+      if (panel === p) panel = null;
+    });
     p.on('blur', () => { if (panel === p) close(); });
     p.webContents.once('did-finish-load', () => {
       if (panel !== p || p.isDestroyed()) return;
@@ -113,6 +136,6 @@ function installQuickTasks({ BrowserWindow, ipcMain, screen, getPet, tasks, stor
       if (panel === p) close();
     }
   });
-  return { refresh, close };
+  return { refresh, close, isOpen: () => !!panel && !panel.isDestroyed() };
 }
 module.exports = { queue, placement, installQuickTasks };

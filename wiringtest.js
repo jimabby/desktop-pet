@@ -467,6 +467,38 @@ require(path.resolve('src/main.js'));
   fakeWin.getPosition = () => [bounds.x,bounds.y];
   fakeWin.setBounds = b => {bounds = b;};
   fakeWin.setPosition = (x,y) => {bounds.x=x;bounds.y=y;};
+  {
+    const wasCursor = electron.screen.getCursorScreenPoint;
+    let pointer = {x:30,y:40}, sample;
+    electron.screen.getCursorScreenPoint = () => pointer;
+    const interval = global.setInterval;
+    try {
+      global.setInterval = (fn, ms, ...rest) => {
+        if (ms !== 16) return interval(fn, ms, ...rest);
+        sample = fn;
+        return interval(fn, 60000);
+      };
+      ipcListeners.get('drag-start')();
+      pointer = {x:33,y:44};
+      sample();
+      ipcListeners.get('drag-end')();
+      ok('a tap inside the dead zone never moves the pet',bounds.x===0 && bounds.y===0 && sent.at(-1)[0]==='pet-click');
+      ipcListeners.get('drag-start')();
+      pointer = {x:63,y:54};
+      ipcListeners.get('drag-end')();
+      ok('a quick drag between samples still moves the pet',bounds.x===30 && bounds.y===10 && sent.at(-1)[0]==='pet-dropped');
+      ipcListeners.get('drag-start')();
+      pointer = {x:83,y:80};
+      sample();
+      const carried = bounds.x===50 && bounds.y===36 && sent.at(-1)[0]==='pet-grabbed';
+      for(let i=0;i<40;i++) sample();
+      ipcListeners.get('drag-end')();
+      ok('the normal drag retains its grab and carry interaction',carried);
+    } finally {
+      global.setInterval = interval;
+      electron.screen.getCursorScreenPoint = wasCursor;
+    }
+  }
   electron.screen.getAllDisplays = () => [{id:2,workArea:{x:1920,y:0,width:800,height:600}}];
   await action({type:'position',display:'2',corner:'bottom-right',perch:true});
   ok('destination display constrains scale before placement', bounds.height<=600 && bounds.y>=0 && bounds.y+bounds.height<=600 && bounds.x>=1920);

@@ -14,9 +14,36 @@ compact.title = ui('Silence task bubbles, chimes and system alerts', '关闭任�
 for (const action of ['inbox','compact','close']) {
   el('#' + action).onclick = () => window.quick.choose(action);
 }
-window.addEventListener('keydown', e => {
-  if (e.key === 'Escape') window.quick.choose('close');
+const search = el('#query');
+search.placeholder = ui('Find project or tool', '搜索项目或 AI 工具');
+search.setAttribute('aria-label', search.placeholder);
+search.addEventListener('input', () => {
+  notice.textContent = '';
+  list.scrollTop = 0;
+  render();
 });
+window.addEventListener('keydown', e => {
+  if (e.isComposing || e.keyCode === 229) return;
+  if ((e.key === '/' && e.target !== search && !e.metaKey && !e.ctrlKey && !e.altKey) ||
+      ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f')) {
+    e.preventDefault();
+    search.focus();
+    search.select();
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    if (!search.value) { window.quick.choose('close'); return; }
+    search.value = '';
+    search.dispatchEvent(new Event('input'));
+    search.focus();
+  } else if (e.key === 'Enter' && e.target === search && search.value.trim()) {
+    e.preventDefault();
+    const matches = list.querySelectorAll('.row');
+    // Never choose between similarly named projects on the user's behalf.
+    if (matches.length === 1) matches[0].querySelector('.switch:not(:disabled)')?.click();
+    else if (matches.length > 1) list.querySelector('.switch:not(:disabled)')?.focus();
+  }
+});
+const identity = new WeakMap();
 function node(tag, name, parent, value) {
   const n = document.createElement(tag);
   n.className = name;
@@ -105,12 +132,18 @@ function render() {
     tab.textContent = names[i] + ' ' + counts[i];
     tab.setAttribute('aria-controls','list');
   });
-  const rows = filter === 'delayed' ? view.delayed : filter === 'attention'
+  const eligible = filter === 'delayed' ? view.delayed : filter === 'attention'
     ? view.rows.filter(r => r.status === 'confirm' || r.status === 'error') : view.rows;
-  const more = counts[tabs.indexOf(filter)] - rows.length;
+  const words = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const rows = words.length ? eligible.filter(r => {
+    const text = [r.project, r.source].join(' ').toLowerCase();
+    return words.every(word => text.includes(word));
+  }) : eligible.slice(0, 8);
+  const more = words.length ? 0 : counts[tabs.indexOf(filter)] - rows.length;
+  if (words.length) el('#summary').textContent = zh ? '找到 ' + rows.length + ' 项任务' : rows.length + ' matches';
   el('#inbox').textContent = ui('All tasks','全部任务') + (more ? ' (+' + more + ')' : '') + ' →';
   compact.setAttribute('aria-pressed', String(view.compact));
-  const sig = JSON.stringify([filter, rows]);
+  const sig = JSON.stringify([filter, !!words.length, rows]);
   if (sig === lastRows) return;
   lastRows = sig;
   const focused = document.activeElement;
@@ -120,11 +153,12 @@ function render() {
   let nextFocus;
   for (const r of rows) {
     const row = renderRow(r);
-    row.dataset.item = JSON.stringify([r.key, r.jumpId]);
-    if (current && row.dataset.item === current.dataset.item) nextFocus = row.querySelector('.' + focused.className);
+    identity.set(row, JSON.stringify([r.key, r.jumpId]));
+    if (current && identity.get(row) === identity.get(current)) nextFocus = row.querySelector('.' + focused.className);
   }
   if (!rows.length) {
-    const empty = filter === 'attention' ? ui('Nothing needs your attention.', '暂时没有需要处理的任务。') :
+    const empty = words.length ? ui('No match in this tab. Esc clears the search.', '本栏没有匹配任务。按 Esc 清除搜索。') :
+      filter === 'attention' ? ui('Nothing needs your attention.', '暂时没有需要处理的任务。') :
       filter === 'delayed' ? ui('No reminders snoozed.', '没有推迟的提醒。') :
       view.delayedCount ? ui('Check Later for snoozed reminders.', '推迟的提醒在「稍后」里。') :
       ui('All caught up. Open All tasks to connect your tools.', '现在没有待办。可以在「全部任务」里连接工具。');
@@ -135,7 +169,7 @@ function render() {
 }
 window.quick.listen(snapshot => { view = snapshot; render(); });
 window.addEventListener('keydown', e => {
-  if (e.altKey || e.ctrlKey || e.metaKey || !['ArrowUp','ArrowDown'].includes(e.key)) return;
+  if (e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey || !['ArrowUp','ArrowDown'].includes(e.key)) return;
   const targets = Array.from(list.querySelectorAll('.row'), row => row.querySelector('button:not(:disabled)')).filter(Boolean);
   if (!targets.length) return;
   e.preventDefault();

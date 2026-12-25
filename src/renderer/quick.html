@@ -15,6 +15,11 @@
     <div><h1></h1><p id="summary" role="status"></p></div><button id="close">×</button>
   </header>
   <nav><button id="all"></button><button id="attention"></button><button id="delayed"></button></nav>
+  <div id="find"><svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true">
+    <circle cx="8" cy="8" r="5.5"/><path d="m12 12 5 5"/></svg>
+    <input id="query" type="search" maxlength="80" autocomplete="off" spellcheck="false" aria-controls="list"/>
+    <kbd aria-hidden="true">/</kbd>
+  </div>
   <section id="list"></section>
   <aside id="alert" role="alert"></aside>
   <footer><button id="compact" aria-pressed="false"></button><button id="inbox"></button></footer>

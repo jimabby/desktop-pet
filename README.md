@@ -8,23 +8,24 @@ is working**.
 > The built-in CSS character has expressive gestures and four skins. You can also
 > load a sprite sheet from Settings.
 
-## Task switcher · 0.6.0 beta 2
+## Task switcher · 0.6.0 beta 3
 
 「待处理」只显示需要确认或出错的任务。「稍后」显示剩余时间，可提前恢复一项提醒。
-面板打开时按上下方向键选择任务，回车执行当前按钮，Esc 收起。遇到切换失败可直接重试。
+面板打开时按上下方向键选择任务，回车执行当前按钮，未搜索时 Esc 收起。遇到切换失败可直接重试。
 
 Use Needs you to isolate prompts and errors. Later shows time remaining and lets you restore one reminder early.
 With the panel focused, press Up or Down to select a task, Enter to activate the focused button and Escape to close.
 
-点宠物旁的小铃铛打开任务列表。角标优先显示待确认数，其次为出错数和运行数。
+点宠物旁的小铃铛打开任务列表。按 / 或 ⌘/Ctrl + F 搜索当前栏的项目名或工具名，支持组合关键词。搜索会查找前八项之外的任务。只有一个匹配结果且有入口时按回车即可返回。多个结果时用上下键选择，Esc 先清空搜索，再关闭面板。搜索只在本次打开的面板中进行。
+角标优先显示待确认数，其次为出错数和运行数。
 等待最久的请求排在最前。点项目跳回已连接的工具，点「稍后提醒」将这一项延后 5 分钟。
 「仅角标提醒」保留状态，关闭自动任务气泡、提示音和系统通知，再点一次恢复。
-按 Esc 收起面板。最多显示八项，完整记录、稍后提醒的项目和自动发现开关都在「全部任务」中。
+每栏默认显示前八项，完整记录、稍后提醒的项目和自动发现开关都在「全部任务」中。
 
 Click the bell beside the pet. The count shows waiting prompts first, then errors, then running tasks.
 Choose a connected project to switch back or use Later to snooze just that prompt for five minutes.
 Badge only keeps task status visible while silencing automatic task bubbles, sounds and system alerts.
-Press Escape to close. The panel shows up to eight items. All tasks includes snoozed prompts and tool discovery.
+Use / or Cmd/Ctrl + F to search the current tab by project and tool, including items beyond the first eight. Press Enter to return to a single match. With multiple matches, choose a row using the arrow keys. Escape clears the search before closing the panel. All tasks includes snoozed prompts and tool discovery.
 
 ## AI tasks
 

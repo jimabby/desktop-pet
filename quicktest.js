@@ -28,3 +28,17 @@ assert.deepEqual(queue({sessions:[],prompts:[
   {...prompt,key:'a',snoozedUntil:150},{...prompt,key:'b',snoozedUntil:101}
 ]},100).delayed.map(r=>r.key), ['b','a']);
 console.log('PASS upcoming reminders, independent counts and wake boundary');
+const many = Array.from({length:19}, (_,n)=>({...prompt, key:'k'+n, project:'/home/private/Agent '+n, at:n}));
+const open = queue({sessions:[], prompts:many},80,Infinity);
+assert.equal(open.rows.length,19);
+assert.equal(open.more,0);
+assert.equal(open.rows[18].project,'Agent 18');
+assert(!JSON.stringify(open).includes('private'));
+const narrow = {x:-400,y:28,width:400,height:1100};
+const edge = placement({x:-320,y:780,width:240,height:320},narrow);
+assert(edge.y+edge.height<=780 && edge.x>=-400 && edge.x+edge.width<=0);
+for (let x=-700;x<200;x+=53) for(let y=-580;y<700;y+=97) {
+  const b=placement({x,y,width:180,height:240},{x:-510,y:-210,width:510,height:580});
+  assert(b.x>=-510 && b.y>=-210 && b.x+b.width<=0 && b.y+b.height<=370);
+}
+console.log('PASS project search scope, narrow displays and negative monitor coordinates');

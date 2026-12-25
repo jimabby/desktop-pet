@@ -45,3 +45,19 @@ nav button[aria-pressed="true"] { color:#154b3c; background:#d4ebdf }
 .switch:focus-visible { background:#e2f1e6; outline:2px solid #337d67 }
 .row.delayed small { white-space:pre-line; line-height:1.35; overflow-wrap:anywhere; color:#654d8e }
 .row.delayed .switch { padding-block:10px }
+
+#find { display:flex; align-items:center; gap:7px; margin:8px 10px 0; padding:5px 9px; border-radius:10px; background:white; border:1px solid #d7e6dd; color:#52766b }
+#find:focus-within { border-color:#337d67; box-shadow:0 0 0 1px #337d67 }
+#find svg { fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round }
+#query { flex:1; min-width:0; background:transparent; border:0; outline:0; color:#123e34; user-select:text; font:inherit }
+#query::placeholder { color:#577268 }
+#find kbd { font:11px monospace; padding:0 5px; border:1px solid #cbded3; border-radius:4px }
+#query:not(:placeholder-shown) + kbd, #query:focus + kbd { display:none }
+@media (max-height:360px) {
+  header { padding:5px 10px }
+  header svg { display:none }
+  footer { padding:2px 6px }
+  #list { min-height:0 }
+  nav, #find { margin-top:3px; padding-top:3px }
+  .empty { margin:8px 5px }
+}

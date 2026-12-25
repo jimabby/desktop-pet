@@ -201,7 +201,7 @@ function scheduleWander() {
 }
 function maybeWander() {
   if (lowPowerActive() || store.get('wander') === false || store.get('perch') || inQuietHours()) return;
-  if (!win || win.isDestroyed() || !win.isVisible() || isDragging || moveAnim || focusState) return;
+  if (!win || win.isDestroyed() || !win.isVisible() || isDragging || moveAnim || focusState || quick?.isOpen()) return;
   // Only an idle, awake pet with nothing pending goes for a stroll.
   if (petState.mood !== 'idle' || petState.busy || petState.confirm || petState.reducedMotion) return;
   const [x, y] = win.getPosition();
@@ -994,7 +994,8 @@ ipcMain.on('drag-start', () => {
     );
     // Once it's clearly a drag (not a poke), tell the renderer it's being
     // carried so the pet kicks its legs / looks delighted. Fire once.
-    if (!grabbed && movedDistance >= 6) {
+    if (movedDistance < 6) return; // A tap with a small tremor should never shift the window.
+    if (!grabbed) {
       grabbed = true;
       win.webContents.send('pet-grabbed');
     }
@@ -1035,6 +1036,14 @@ ipcMain.on('drag-end', () => {
   if (!win) return;
   // Small movement => treat as a click/pet, not a drag.
   if (movedDistance < 6) {
+    // A short drag can finish between two 16 ms samples.
+    const last = screen.getCursorScreenPoint();
+    if (Math.hypot(last.x - dragStart.x, last.y - dragStart.y) >= 6) {
+      win.setPosition(last.x - dragOffset.x, last.y - dragOffset.y);
+      win.webContents.send('pet-dropped');
+      savePosition();
+      return;
+    }
     win.webContents.send('pet-click');
     return;
   }
@@ -2015,7 +2024,8 @@ if (!app.requestSingleInstanceLock()) {
     tasks = createTaskManager({ store, sessions, openConfirms, acknowledgeConfirm, shell, ui, changed: pushActivity });
     quick = require('./quick-tasks').installQuickTasks({
       BrowserWindow, ipcMain, screen, getPet: () => win, tasks, store, ui, sourceLabel,
-      openConfirms, acknowledgeConfirm, wakeSnoozedConfirms, openStats, pushSettings
+      openConfirms, acknowledgeConfirm, wakeSnoozedConfirms, openStats, pushSettings,
+      stopMotion: cancelMoveAnim
     });
     installCompanion({ tasks, ui, app, ipcMain, dialog, clipboard, nativeImage, BrowserWindow, screen, store, sessions, openConfirms,
       getWindow: () => win, getStatsWindow: () => statsWin, activityReport, settingsPayload,

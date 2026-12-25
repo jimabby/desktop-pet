@@ -285,8 +285,10 @@ app.whenReady().then(async () => {
 // Keep OS windows hidden even as we exercise the actual pet and popup IPC.
     const pet = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/index.html'));
     assert(pet && !pet.isVisible());
+    // Opt-in test for an isolated Linux desktop (e.g. xvfb-run).
+    const desktop = process.platform === 'linux' && process.env.PET_TEST_VIRTUAL_DESKTOP === '1';
     const keepHidden = (_event, w) => {
-      w.show = w.showInactive = () => {};
+      if (!desktop) w.show = w.showInactive = () => {};
       w.webContents.setAudioMuted(true);
       w.webContents.setBackgroundThrottling(false);
     };
@@ -297,16 +299,47 @@ app.whenReady().then(async () => {
     const mini = code => bell().webContents.executeJavaScript(code);
     const press = selector => mini('document.querySelector(' + JSON.stringify(selector) + ').click()');
     const openBell = async () => {
-      await petRun("document.getElementById('quick-badge').click()");
+      const hit = await petRun("(() => {const b=document.getElementById('quick-badge'),r=b.getBoundingClientRect(),x=Math.floor(r.x+r.width/2),y=Math.floor(r.y+r.height/2); return {x,y,ok:b.contains(document.elementFromPoint(x,y))}})()");
+      assert(hit.ok, 'the bell must receive the pointer at its visible centre');
+      if (desktop) {
+        pet.show();
+        pet.focus();
+        await until('visible pet', () => pet.isVisible());
+        for (const type of ['mouseMove','mouseDown','mouseUp']) {
+          pet.webContents.sendInputEvent({ type, x:hit.x,y:hit.y,button:'left',clickCount:1 });
+        }
+      } else await petRun("document.getElementById('quick-badge').click()");
       await until('quick task list', async () => !!bell() && !bell().webContents.isLoadingMainFrame() &&
         (await mini("!!document.querySelector('.row')")));
-      assert(!bell().isVisible());
+      if (desktop) {
+        await until('visible panel', () => bell()?.isVisible());
+        const b=bell().getBounds(), a=require('electron').screen.getDisplayMatching(b).workArea;
+        assert(b.x>=a.x && b.y>=a.y && b.x+b.width<=a.x+a.width && b.y+b.height<=a.y+a.height);
+        assert(bell().isAlwaysOnTop());
+        console.log('PASS virtual desktop visible pet and topmost, fully on-screen panel opened via pointer events');
+      } else assert(!bell().isVisible());
     };
     assert((await run("window.statsAPI.action({type:'presentation',enabled:false})")).ok);
     await until('pet shows the waiting count', () => petRun("document.querySelector('#quick-badge span').textContent==='2'"));
     await openBell();
     assert.deepEqual(await mini("[...document.querySelectorAll('.confirm strong')].map(s=>s.textContent)"), ['Alpha','Beta']);
     assert(!await mini("document.body.textContent.includes('private-')"));
+    const findProject = text => mini('var q=document.querySelector("#query");q.value=' + JSON.stringify(text) + ';q.dispatchEvent(new Event("input"));');
+    const key = (key, extra={}) => mini("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',"+JSON.stringify({key,bubbles:true,cancelable:true,...extra})+"))");
+    await key('/');
+    assert(await mini("document.activeElement.id==='query'"));
+    await findProject('  bETA ');
+    assert.deepEqual(await mini("Array.from(document.querySelectorAll('.row strong'),s=>s.textContent)"),['Beta']);
+    await key('Enter',{isComposing:true});
+    assert.equal(opened.length,0);
+    await findProject('does-not-match');
+    assert(await mini("!!document.querySelector('.empty')"));
+    await key('Escape');
+    assert(await mini("document.querySelectorAll('.row').length===4 && !document.querySelector('#query').value"));
+    await findProject('a');
+    await key('Enter');
+    assert.equal(opened.length,0, 'ambiguous search must not switch');
+    await key('Escape');
     await press('#attention');
     assert.equal(await mini("document.querySelectorAll('.row').length"), 2);
     void mini("window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown'}))");
@@ -331,15 +364,24 @@ app.whenReady().then(async () => {
     await until('badge only', () => petRun("document.querySelector('#bubble').classList.contains('hidden') && document.querySelector('#quick-badge').dataset.quiet==='true'"));
     await press('#compact');
     await until('bubble restored', () => petRun("!document.querySelector('#bubble').classList.contains('hidden')"));
-    await press('.confirm .switch');
+    await key('f',{ctrlKey:true});
+    await findProject('Alpha');
+    await key('Enter');
     await until('quick retry', () => mini("!!document.querySelector('#alert').textContent && !!document.querySelector('.confirm .switch:not(:disabled)')"));
     assert((await snapshot()).prompts.every(p => !p.acked));
     assert.equal(opened.pop(),alpha.link);
+    await key('Escape');
+    assert(await mini("!!document.querySelector('#query')"));
+    console.log('PASS search, unique return, IME, ambiguity, focus, retry and Escape reset');
     void mini("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))").catch(() => {});
     await until('escape closes quick panel', () => !bell());
     await openBell();
     void mini("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))").catch(() => {});
     await until('panel reopens and closes', () => !bell());
+    if (desktop) {
+      pet.hide();
+      app.removeListener('browser-window-created', keepHidden);
+    }
     console.log('PASS real pet bell, task filters, arrows, snooze, stale and early wake, badge mode, retry and Escape');
 
     await loadTasks({lang:'zh-CN'});
