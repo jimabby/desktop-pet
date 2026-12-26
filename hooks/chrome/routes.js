@@ -1,0 +1,49 @@
+'use strict';
+
+// The worker and the top-level page both use this canonical identity. The
+// ChatGPT project scope is for local validation only, never a return link.
+{
+  const api = (() => {
+    const sites = new Map([
+      ['chatgpt.com','chatgpt'], ['chat.openai.com','chatgpt'], ['claude.ai','claude'],
+      ['grok.com','grok'], ['gemini.google.com','gemini'], ['chat.deepseek.com','deepseek']
+    ]);
+    const patterns = [...sites.keys()].map(host => 'https://' + host + '/*');
+    const uuid = '([a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})';
+    const routes = {
+      chatgpt: new RegExp('^/(?:g/g-[^/]+/)?(c/)' + uuid + '/?$', 'i'),
+      claude: new RegExp('^/(chat/)' + uuid + '/?$', 'i'),
+      grok: new RegExp('^/(c/|chat/)' + uuid + '/?$'),
+      deepseek: new RegExp('^/(a/chat/s/)' + uuid + '/?$'),
+      gemini: /^\/((?:u\/\d{1,2}\/)?app\/)([0-9a-f]{16})\/?$/i
+    };
+    function route(raw) {
+      if (typeof raw !== 'string') return null;
+      let url;
+      try { url = new URL(raw); } catch { return null; }
+      const source = sites.get(url.hostname);
+      if (!source || url.protocol !== 'https:' || url.port || url.username || url.password) return null;
+      const match = routes[source].exec(url.pathname);
+      if (!match) return null;
+      const scope = source === 'chatgpt' ? /^\/g\/g-p-([a-z0-9]{6,64})(?:-[^/]+)?\//i.exec(url.pathname)?.[1] || '' : '';
+      return { source, link: url.origin + '/' + match[1].toLowerCase() + match[2], scope };
+    }
+    function same(a,b) {
+      return !!(a && b && a.link === b.link && a.scope === b.scope);
+    }
+    function chat(tab) {
+      if (!tab || tab.incognito || !Number.isInteger(tab.id) || tab.id < 0) return null;
+      const current = route(tab.url);
+      return tab.pendingUrl && !same(current, route(tab.pendingUrl)) ? null : current;
+    }
+    function projectName(raw, token) {
+      if (typeof raw !== 'string') return '';
+      const value = raw.trim().replace(/[ \t]+/g,' ');
+      if (token && value.includes(token)) return '';
+      return /^(?:(?:项目|Project) #[0-9a-f]{8}|[\p{L}\p{N}][\p{L}\p{M}\p{N} ._+&()（）·'’-]{0,47})$/u.test(value) ? value : '';
+    }
+    return { route, same, chat, projectName, patterns };
+  })();
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else globalThis.PetChats = api;
+}

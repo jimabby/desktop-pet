@@ -83,6 +83,7 @@ function createSessions(onTime, clock = Date.now) {
       source: (state.source || '').trim().toLowerCase(),
       session: state.session || '',
       project: state.project || previous?.project || '',
+      ...(state.projectSource ? { projectSource: state.projectSource } : {}),
       status,
       startedAt: continuing ? previous.startedAt : now,
       activeMs: continuing ? previous.activeMs : 0,

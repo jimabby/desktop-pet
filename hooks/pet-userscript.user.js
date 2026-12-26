@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Desktop Pet — ChatGPT, Claude, Gemini, Grok & DeepSeek
 // @namespace    desktop-pet
-// @version      1.2.0
+// @version      1.3.0
 // @description  Show local AI tasks and open the matching chat from Desktop Pet.
 // @match        https://chatgpt.com/*
 // @match        https://chat.openai.com/*
@@ -22,12 +22,14 @@
 /*
  * Paste into Tampermonkey / Violentmonkey. Keep your existing PORT and TOKEN
  * from Settings > Advanced when updating. The manager can contact loopback
- * only. A saved chat's canonical URL and optional nickname go to Desktop Pet.
- * No titles, messages, form data, query strings or fragments are collected.
+ * only. A saved chat's canonical URL and explicit project label or nickname
+ * go to Desktop Pet. No page/chat titles, messages, form values, query strings
+ * or fragments are collected.
  * Use the userscript menu on a saved chat to set or remove its nickname.
  * If there is no recognizable stop button, use Mark working, then Mark done.
  * 在脚本管理器中安装，更新时保留下方端口和令牌。可在已保存的对话里通过
- * 脚本菜单设置本地别名。桌宠收到的链接仅含站点和会话路径。
+ * 脚本菜单设置本地别名。脚本优先使用别名，其次识别明确的项目名。
+ * 桌宠收到的链接仅含站点和会话路径。
  * 若页面没有可识别的停止按钮，可在菜单手动标记生成中和回复完成。
  */
 (function () {
@@ -47,7 +49,7 @@
 
   const zh = /^zh\b/i.test(navigator.language);
   const tab = crypto.randomUUID().slice(-12);
-  const heartbeat = 8000, lease = 90000, resultTime = 15000;
+  const heartbeat = 8000, lease = 90000, resultTime = 5 * 60 * 1000;
   const uuid = '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})';
   const chatGPT = new RegExp('^/(?:g/g-[^/]+/)?c/' + uuid + '/?$', 'i');
   const claude = new RegExp('^/chat/' + uuid + '/?$', 'i');
@@ -87,10 +89,90 @@
     return { key: link || path, link, short: id ? id.slice(-8) : tab.slice(-6) };
   }
 
+  // BEGIN PROJECT DETECTION
+  // Read explicit project labels only. Generic titles, workspace names,
+  // GPT/Gem names, sidebar entries and conversation content are not projects.
+  const headerRoots = ['header', '[role="banner"]', '#page-header'];
+  const projectFields = ['[data-project-name]', '[data-testid="project-name"]',
+    '[data-test-id="project-name"]', '[data-testid="project-title"]'];
+  const projectLinks = ['a[href^="/project/"]', 'a[href^="/projects/"]',
+    'a[href^="/g/g-p-"][href$="/project"]', 'a[href^="/u/"][href*="/project/"]'];
+  const crumbs = ['[aria-label="breadcrumb" i]', '[aria-label="面包屑"]',
+    '[data-testid="breadcrumb"]', '[data-testid="project-breadcrumb"]'];
+  const projectSelector = [
+    ...headerRoots.flatMap(root => [...projectFields, ...projectLinks].map(s => root + ' ' + s)),
+    ...crumbs.flatMap(root => projectLinks.map(s => root + ' ' + s))
+  ].join(',');
+  const excluded = 'article,aside,form,[role="article"],[role="log"],[contenteditable],'+
+    '[data-message-id],[data-message-author-role],[data-testid^="conversation-turn-"],'+
+    '[hidden],[aria-hidden="true"],[inert]';
+  const projectPath = /^\/g\/g-p-([a-z0-9]{6,64})(?:-[^/]+)?\/(?:project|c\/[a-f\d-]+)\/?$/i;
+  let projectPage = location.pathname;
+  let oldFields = new WeakMap();
+
+  function fieldValue(node) {
+    if (node.closest(excluded) || !node.getClientRects().length ||
+        node.checkVisibility?.({visibilityProperty: true, opacityProperty: true}) === false) return '';
+    const raw = node.getAttribute('data-project-name') || node.textContent || '';
+    const value = raw.trim().replace(/[ \t]+/g, ' ');
+    if (!/^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._+&()（）·'’-]{0,47}$/u.test(value) ||
+        /^(?:projects?|new project|all projects|项目|所有项目|新建项目)$/i.test(value) ||
+        (typeof TOKEN === 'string' && TOKEN && value.includes(TOKEN))) return '';
+    return value;
+  }
+  // A URL change can precede the header update. Reject surviving or
+  // ambiguous labels until they change or explicitly match this chat.
+  function markProjectNavigation() {
+    if (projectPage === location.pathname) return;
+    projectPage = location.pathname;
+    oldFields = new WeakMap();
+    for (const node of document.querySelectorAll(projectSelector)) {
+      oldFields.set(node, fieldValue(node));
+    }
+  }
+  function detectedProject(r) {
+    if (!r?.link) return '';
+    markProjectNavigation();
+    const scope = source === 'chatgpt' ? projectPath.exec(location.pathname)?.[1] : null;
+    const chatId = r.link.split('/').pop();
+    const labels = new Set();
+    for (const node of document.querySelectorAll(projectSelector)) {
+      const bound = node.closest('[data-chat-id],[data-conversation-id]');
+      const id = bound && (bound.getAttribute('data-chat-id') || bound.getAttribute('data-conversation-id'));
+      if (id && id !== chatId) continue;
+      const href = node.closest('a[href]')?.getAttribute('href');
+      let linked = false;
+      if (href) {
+        if (source === 'chatgpt') {
+          const projectId = projectPath.exec(href)?.[1];
+          if (!projectId || !/\/project\/?$/.test(href) || (scope && projectId !== scope)) continue;
+          linked = projectId === scope;
+        } else {
+          const match = /^\/(u\/\d{1,2}\/)?projects?\/[a-z0-9_-]{6,64}\/?$/i.exec(href);
+          if (!match || (match[1] && !location.pathname.startsWith('/' + match[1]))) continue;
+        }
+      }
+      const name = fieldValue(node);
+      if (!name || (!id && !linked && oldFields.get(node) === name)) continue;
+      labels.add(name);
+    }
+    if (labels.size === 1) return labels.values().next().value;
+    if (!scope) return '';
+    // Display hint only. Neither the project ID nor its slug leaves this tab.
+    // Never use this short code as the key for a switch or permission.
+    let hint = 2166136261;
+    for (const char of scope) hint = Math.imul(hint ^ char.charCodeAt(0), 16777619);
+    return (zh ? '项目 #' : 'Project #') + (hint >>> 0).toString(16).padStart(8, '0');
+  }
+  // END PROJECT DETECTION
+
   const aliasKey = r => 'petAlias:' + r.link;
   function project(r) {
-    return (r.link && GM_getValue(aliasKey(r), '')) ||
-      (zh ? '对话 ' : 'Chat ') + r.short;
+    const alias = r.link && GM_getValue(aliasKey(r), '');
+    if (alias) return { project: alias, projectSource: 'manual' };
+    const name = detectedProject(r);
+    if (name) return { project: name, projectSource: 'auto' };
+    return { project: (zh ? '对话 ' : 'Chat ') + r.short, projectSource: 'none' };
   }
 
   function warn() {
@@ -128,11 +210,11 @@
     task.sent = Date.now();
     if (event === 'idle') return send(task, { event, mood: 'idle' });
     const busy = event === 'busy', { link } = task.route;
-    const label = project(task.route);
+    const { project: label, projectSource } = project(task.route);
     const status = busy ? (zh ? '正在回复…' : 'Working…') : (zh ? '回复完成' : 'Done!');
     send(task, {
-      event, mood: busy ? 'working' : 'happy', project: label,
-      text: label + ' · ' + status, ttl: busy ? lease : resultTime,
+      event, mood: busy ? 'working' : 'happy', project: label, projectSource,
+      text: label + ' · ' + status, ttl: busy ? lease : 15000,
       ...(link ? { link, linkText: zh ? '返回对话' : 'Open chat' } : {})
     });
   }
@@ -191,14 +273,30 @@
   }
 
   let current = null, stale = null, suspended = false;
+  // Retain saved results across in-page chat switches, independently of
+  // the short celebration animation. Never recycle another chat's link.
+  const recent = new Map();
+  function resume(task) {
+    clearTimeout(task.expiry);
+    if (recent.get(task.route.link) === task) recent.delete(task.route.link);
+  }
+  function retire(task) {
+    resume(task);
+    if (task.phase !== 'idle') publish(task, 'idle');
+  }
   function begin(r) {
+    const previous = recent.get(r.link);
+    if (previous) {
+      resume(previous);
+      previous.route = r;
+      return previous;
+    }
     return { route: r, session: `web:${host}:${tab}:${++serial}:${r.short}` };
   }
 
-  function detach() {
+  function detach(keepSaved = false) {
     if (!current) return;
-    clearTimeout(current.expiry);
-    if (current.phase !== 'idle') publish(current, 'idle');
+    if (!(keepSaved && current.phase === 'done' && current.route.link)) retire(current);
     current = null;
   }
 
@@ -206,20 +304,26 @@
     task.button = null;
     task.manual = false;
     publish(task, 'done');
+    if (task.route.link) {
+      recent.set(task.route.link, task);
+      if (recent.size > 32) retire(recent.values().next().value);
+    }
     task.expiry = setTimeout(() => {
-      if (task.phase === 'done') publish(task, 'idle');
-    }, resultTime);
+      if (task.phase === 'done') retire(task);
+    }, task.route.link ? resultTime : 15000);
   }
 
   function check() {
     if (suspended) return;
     const r = route();
     if (!r) {
+      projectPage = location.pathname;
       matchedControl = null;
       if (current?.button) stale = current.button;
       detach();
       return;
     }
+    markProjectNavigation();
     const button = stopButton();
     if (button !== stale) stale = null;
     if (current && current.route.key !== r.key) {
@@ -227,11 +331,15 @@
       // Keep that turn only if its actual stop button survives the promotion.
       if (current.phase === 'busy' && !current.manual && !current.route.link && r.link &&
           button && button === current.button) {
+        // A draft may reopen a recently completed chat. The old session
+        // and its timeout must not survive alongside the promoted turn.
+        const previous = recent.get(r.link);
+        if (previous) retire(previous);
         current.route = r;
         publish(current, 'busy');
       } else {
         if (button && button === current.button) stale = button;
-        detach();
+        detach(true);
       }
     }
     if (button && !stale) {
@@ -240,7 +348,7 @@
       current.button = button;
       current.missing = null;
       if (current.phase !== 'busy' || Date.now() - current.sent >= heartbeat) {
-        clearTimeout(current.expiry);
+        resume(current);
         publish(current, 'busy');
       }
     } else if (current?.manual) {
@@ -262,7 +370,7 @@
     if (!r) return alert(zh ? '请先打开支持的对话。' : 'Open a supported chat first.');
     if (current?.phase === 'busy') return;
     current ??= begin(r);
-    clearTimeout(current.expiry);
+    resume(current);
     current.manual = true;
     publish(current, 'busy');
   });
@@ -305,6 +413,7 @@
     suspended = true;
     matchedControl = stale = null;
     detach();
+    for (const task of recent.values()) retire(task);
   });
   window.addEventListener('pageshow', () => { suspended = false; check(); });
   check();

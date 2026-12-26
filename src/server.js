@@ -83,6 +83,12 @@ function startControlServer(port, onState, opts = {}) {
   ]);
 
   const server = http.createServer((req, res) => {
+    // The paired extension uses host permissions, never general web CORS.
+    if (req.url?.startsWith('/browser/')) {
+      if (opts.browserBridge) return opts.browserBridge.handle(req, res, getToken);
+      res.writeHead(404);
+      return res.end();
+    }
     // Permissive CORS so browser-based AI wrappers can call it too.
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'POST, GET, OPTIONS');
@@ -152,6 +158,7 @@ function startControlServer(port, onState, opts = {}) {
           source: typeof data.source === 'string' ? data.source.slice(0, 40) : '',
           event: ['start', 'busy', 'done', 'error', 'confirm', 'idle', 'session-start', 'session-end'].includes(data.event) ? data.event : '',
           eventId: typeof data.eventId === 'string' ? data.eventId.slice(0, 160) : '',
+          projectSource: ['auto','manual','none'].includes(data.projectSource) ? data.projectSource : '',
           project: typeof data.project === 'string' ? data.project.slice(0, 120) : '',
           leaseMs: Number.isFinite(data.leaseMs) ? Math.max(0, Math.min(data.leaseMs, 3600000)) : 0,
           session: typeof data.session === 'string' ? data.session.slice(0, 80) : '',

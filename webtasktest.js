@@ -26,13 +26,18 @@ function tab(hostname, pathname, {
   window.top = framed ? {} : window;
   const messages = [], timers = new Map(), warnings = [], requests = [];
   const menu = new Map();
-  let clock = 0, next = 0, check, control, nickname, scans = 0;
+  let clock = 0, next = 0, check, control, nickname, scans = 0, projectScans = 0;
+  let fields = [];
   const forbidden = () => assert.fail('Page content or full URLs must never be read');
   for (const key of ['href', 'search', 'hash']) Object.defineProperty(location, key, {get: forbidden});
   const document = {
     body: {get innerText() { forbidden(); }, get textContent() { forbidden(); }, get innerHTML() { forbidden(); }},
     get title() { forbidden(); },
     querySelectorAll(selector) {
+      if (selector.includes('project-name')) {
+        projectScans++;
+        return fields.filter(node => selector.split(',').includes(node.selector));
+      }
       scans++;
       assert.match(selector, /停止生成/);
       assert.match(selector, /Stop response/);
@@ -46,6 +51,23 @@ function tab(hostname, pathname, {
       get isConnected() { return this === control; },
       matches(selector) { return !this.marker || selector.split(',').includes(this.marker); },
       closest: selector => disabled && selector.includes('[disabled]') ? {} : null,
+      getClientRects: () => visible ? [{}] : []
+    };
+  }
+  function field(name, { selector = 'header [data-testid="project-name"]', visible = true,
+    excluded = false, href, chatId, explicit = false } = {}) {
+    return {
+      selector, name, get textContent() { if (excluded || explicit || !visible) forbidden(); return this.name; },
+      getAttribute(attr) {
+        if (attr === 'data-project-name' && explicit) return this.name;
+        return ({ href, 'data-chat-id': chatId })[attr] || null;
+      },
+      closest(check) {
+        if (excluded && check.includes('article')) return this;
+        if (href && check === 'a[href]') return this;
+        if (chatId && check.includes('data-chat-id')) return this;
+        return null;
+      },
       getClientRects: () => visible ? [{}] : []
     };
   }
@@ -79,7 +101,9 @@ function tab(hostname, pathname, {
   }
   return {
     messages, requests, warnings, window, advance, menu,
-    scans: () => scans,
+    scans: () => scans + projectScans,
+    header(...items) { fields = items.map(([label, options]) => field(label, options)); },
+    rename(name) { fields[0].name = name; },
     menuLabel: [...menu.keys()].find(label => /Name this chat|别名/.test(label)),
     last: () => messages.at(-1),
     start(options) { control = newButton(options); check?.(); },
@@ -101,11 +125,12 @@ first.navigate('/g/g-p-abcdef-personal-project/c/' + a);
 const saved = first.last();
 assert.equal(saved.session, draft.session);
 assert.equal(saved.link, 'https://chatgpt.com/c/' + a);
-assert.equal(saved.project, 'Chat 0000aaaa');
+assert.match(saved.project, /^Project #[0-9a-f]{8}$/);
+assert.equal(saved.projectSource, 'auto');
 assert.equal(saved.linkText, 'Open chat');
 assert.equal(eventOf(saved), 'busy');
 assert.equal(saved.mood, 'working');
-assert.doesNotMatch(JSON.stringify(first.messages), /personal-project|unit-test-secret/);
+assert.doesNotMatch(JSON.stringify(first.messages), /abcdef|personal-project|unit-test-secret/);
 const req = first.requests[0];
 assert.equal(req.url, 'http://127.0.0.1:15467/state');
 assert.equal(req.headers['X-Pet-Token'], token);
@@ -117,6 +142,7 @@ assert.equal(first.last().session, draft.session);
 assert.ok(first.last().ttl > 8000);
 first.name('小镇 UI');
 assert.equal(first.last().project, '小镇 UI');
+assert.equal(first.last().projectSource, 'manual');
 first.name('https://secret.example/?key=abc');
 first.name(token);
 assert.equal(first.last().project, '小镇 UI');
@@ -138,7 +164,8 @@ first.advance(1000);
 assert.equal(eventOf(first.last()), 'done');
 assert.equal(first.last().link, saved.link);
 tracker.accept(first.last());
-first.advance(14000);
+assert.equal(first.last().ttl, 15000, 'celebration remains brief');
+first.advance(299000);
 assert.equal(first.last().event, 'done');
 first.advance(1000);
 assert.deepEqual(first.last(), {source: 'chatgpt', session: saved.session, event: 'idle', mood: 'idle'});
@@ -146,6 +173,7 @@ tracker.accept(first.last());
 assert.deepEqual(tracker.list().map(s => s.session), [second.last().session]);
 second.name('');
 assert.equal(second.last().project, '对话 0000aaaa');
+assert.equal(second.last().projectSource, 'none');
 
 const spa = tab('claude.ai', '/chat/' + a);
 spa.start();
@@ -253,6 +281,107 @@ for (const [host, path, options] of [
   assert.equal(t.requests.length, 0, host + path + ' should remain silent');
 }
 
+// Only accept saved-chat project metadata. The test fixtures represent
+// explicit headers and project breadcrumbs, never titles or message text.
+for (const [host, path, nextPath, zh] of [
+  ['chatgpt.com', '/c/' + a, '/c/' + b, true],
+  ['claude.ai', '/chat/' + a, '/chat/' + b, false],
+  ['grok.com', '/c/' + a, '/chat/' + b, true],
+  ['gemini.google.com', '/u/2/app/0123456789abcdef', '/u/2/app/1123456789abcdef', false],
+  ['chat.deepseek.com', '/a/chat/s/' + a, '/a/chat/s/' + b, true]
+]) {
+  const t = tab(host, path, { zh });
+  t.header(['万家']);
+  t.start();
+  const original = t.last();
+  assert.equal(original.project, '万家');
+  assert.equal(original.projectSource, 'auto');
+  t.name('Project 42');
+  assert.equal(t.last().projectSource, 'manual');
+  assert.equal(t.last().project, 'Project 42');
+  t.name('');
+  assert.equal(t.last().project, '万家');
+  assert.equal(t.last().projectSource, 'auto');
+  t.stop();
+  t.advance(900);
+  t.navigate(nextPath);
+  t.start();
+  assert.equal(t.last().link, 'https://' + host + nextPath);
+  assert.equal(t.last().projectSource, 'none', 'old SPA header belongs to the other chat');
+  assert.notEqual(t.last().session, original.session);
+  t.rename('Last Mile');
+  t.advance(8000);
+  assert.equal(t.last().project, 'Last Mile');
+  assert.equal(t.last().projectSource, 'auto');
+  t.stop();
+  t.advance(900);
+  const two = t.last();
+  const tracker = createSessions(() => {}, () => 0);
+  t.messages.forEach(m => tracker.accept(m));
+  assert.deepEqual(tracker.list().map(s => s.link), [original.link, two.link]);
+  t.advance(291100);
+  assert.equal(t.last().event, 'idle');
+  assert.equal(t.last().session, original.session, 'only the first result expired');
+  tracker.accept(t.last());
+  assert.equal(tracker.list()[0].link, two.link);
+  t.advance(9000);
+  assert.equal(t.last().session, two.session);
+  assert.equal(t.last().event, 'idle');
+}
+const scoped = tab('chatgpt.com', '/g/g-p-abcdef-different-slug/c/' + b);
+scoped.start();
+assert.equal(scoped.last().project, saved.project, 'project short code must not depend on the chat or slug');
+scoped.header(['Street Scene', {selector:'header a[href^="/g/g-p-"][href$="/project"]', href:'/g/g-p-abcdef-test/project'}]);
+scoped.advance(8000);
+assert.equal(scoped.last().project, 'Street Scene');
+scoped.header(['Wrong project', {href:'/g/g-p-000000-test/project'}]);
+scoped.advance(8000);
+assert.equal(scoped.last().project, saved.project);
+const ordinaryGPT = tab('chatgpt.com', '/g/g-lovely-world/c/' + a);
+ordinaryGPT.start();
+assert.equal(ordinaryGPT.last().projectSource, 'none');
+const card = tab('claude.ai', '/chat/' + a);
+card.header(['Project 7', {selector:'[aria-label="breadcrumb" i] a[href^="/project/"]',href:'/project/' + a}]);
+card.start();
+assert.equal(card.last().project, 'Project 7');
+card.header(['万家', {selector:'header [data-project-name]', explicit:true}]);
+card.advance(8000);
+assert.equal(card.last().project, '万家');
+card.header(['Title', {selector:'header h1'}], ['Message', {excluded:true}], ['Hidden', {visible:false}],
+  ['Other chat', {chatId:b}], ['External', {href:'https://example.org/project/' + a}],
+  ['Secret', {href:'/project/' + a + '?key=secret'}], [token], ['Projects'], ['support@example.org']);
+card.advance(8000);
+assert.equal(card.last().projectSource, 'none');
+card.header(['Project 1'],['Project 2']);
+card.advance(8000);
+assert.equal(card.last().projectSource, 'none', 'conflicting evidence cannot name a chat');
+const returned = tab('grok.com','/c/' + a);
+returned.start();
+returned.stop();
+returned.advance(900);
+const ended = returned.last();
+returned.navigate('/c/' + b);
+returned.navigate('/c/' + a);
+returned.start();
+returned.advance(300000);
+assert.equal(returned.last().event,'busy');
+assert.equal(returned.last().session,ended.session);
+assert(!returned.messages.some(m => m.event === 'idle'), 'an old timer cannot clear the resumed conversation');
+const promoted = tab('claude.ai', '/chat/' + a);
+promoted.start();
+promoted.stop();
+promoted.advance(1000);
+const earlier = promoted.last().session;
+promoted.navigate('/new');
+promoted.start();
+const draftAgain = promoted.last().session;
+promoted.navigate('/chat/' + a);
+assert.equal(promoted.messages.at(-2).session, earlier);
+assert.equal(promoted.messages.at(-2).event, 'idle');
+assert.equal(promoted.last().event, 'busy');
+assert.equal(promoted.last().session, draftAgain);
+promoted.advance(300000);
+assert.equal(promoted.messages.filter(m => m.event === 'idle').length, 1);
 for (const [host, path, nextPath, zh] of [
   ['chatgpt.com', '/c/' + a, '/c/' + b, false],
   ['claude.ai', '/chat/' + a, '/chat/' + b, true],
@@ -280,6 +409,8 @@ for (const [host, path, nextPath, zh] of [
   t.manualDone();
   assert.equal(t.last().event, 'done');
   t.advance(15000);
+  assert.equal(t.last().event, 'done', 'a saved result outlives the celebration');
+  t.advance(285000);
   assert.equal(t.last().event, 'idle');
   t.manualStart();
   t.navigate(nextPath);

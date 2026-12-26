@@ -11,6 +11,7 @@ function queue(snapshot, now, limit = 8) {
     const project = label(r.project);
     // Never treat a discovered PID or raw session identifier as a project.
     dest.push({ key: r.key, jumpId: r.jumpId, source: label(r.source), project,
+      ...(r.projectSource ? { projectSource: r.projectSource } : {}),
       hint: /^(?:(?:Terminal|iTerm) \d{3,6}|#[a-f0-9]{6})$/i.test(r.hint || '') ? r.hint : '',
       status, until: status === 'delayed' ? r.snoozedUntil : 0, jumpLabel: r.canJump ? r.jumpLabel : '', since: r.at ?? (status === 'busy' ? r.startedAt : r.updatedAt) });
   };

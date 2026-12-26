@@ -76,7 +76,8 @@
     if (action.type === 'restore') return '无法恢复设置，请检查备份文件是否完整。';
     return '操作失败，请稍后重试。';
   }
-  function sessionName({ source, session }) {
+  function sessionName({ source, session, hint }) {
+    if (typeof session === 'string' && (session.startsWith('web:') || (!session && hint))) return hint || t('Browser chat','网页会话');
     if (zh && source === 'setup-check') {
       if (session === 'sample') return '示例';
       if (session === 'manual') return '手动测试';
@@ -219,7 +220,10 @@
     const { prompt, group } = row;
     const detail = [];
     if (safeLabel(row.project || prompt?.project) && row.session && group !== 2) detail.push(sessionName(row));
-    if (row.hint && group === 2) detail.push(row.hint);
+    if (row.hint && (group === 2 || row.browser)) detail.push(row.hint);
+    if (row.projectSource === 'group') detail.push(t('Tab group', '标签组'));
+    if (row.projectSource === 'auto') detail.push(t('Detected project', '自动识别'));
+    if (row.projectSource === 'manual') detail.push(t('Nickname', '自定别名'));
     if (group === 0) {
       const waited = duration(prompt?.at ? Math.max(0, Date.now() - prompt.at) : row.waitingMs || 0);
       detail.push(t('Waiting ' + waited, '已等待 ' + waited));

@@ -91,6 +91,8 @@ function renderRow(r) {
   const meta = node('small','',copy);
   meta.dataset.tool = [r.project ? r.source : '', r.hint].filter(Boolean).join(' · ');
   meta.dataset.status = r.status;
+  meta.dataset.origin = r.status === 'detected' ? ({auto:ui('Project','网页项目'),
+    group:ui('Tab group','标签组'),none:ui('Chat only','仅对话')})[r.projectSource] || '' : '';
   meta.dataset.time = String(r.until || r.since || 0);
   updateTime(meta);
   action.disabled = !r.jumpLabel;
@@ -98,6 +100,9 @@ function renderRow(r) {
   const label = shortLabel ? shortLabel + ' ↗' : ui('No link', '无入口');
   node('span','action',action,label);
   action.title = [caption, r.project ? r.source : '', r.hint, titles[r.status], r.jumpLabel || label].filter(Boolean).join(' · ');
+  const origin = { group:ui('Tab group','Chrome 标签组'), auto:ui('Detected project','自动识别的项目'),
+    manual:ui('Nickname','自定别名'), none:ui('No project detected','未识别到项目') }[r.projectSource];
+  if (origin) action.title += ' · ' + origin;
   action.setAttribute('aria-label',action.title);
   if (r.status === 'delayed') {
     const wake = button(row, 'later', 'wake', r, ui('Resume','恢复提醒'));
@@ -113,7 +118,7 @@ function renderRow(r) {
 function updateTime(meta) {
   const { tool, status, time } = meta.dataset;
   const minutes = (Date.now() - Number(time)) / 60000;
-  let label = titles[status];
+  let label = meta.dataset.origin || titles[status];
   if (status === 'delayed') {
     const m = Math.max(1, Math.ceil(-minutes));
     label = zh ? m + ' 分钟后提醒' : 'In ' + m + ' min';
@@ -157,6 +162,11 @@ function render() {
   const working = active.filter(r => r.status === 'busy').length;
   const summary = zh ? [count+' 项待确认',working+' 项进行中'] :
     [count+' waiting',working+' running'];
+  const paired = active.filter(r => r.status === 'detected' && r.projectSource).length;
+  if (!count && !errors && !working && paired) {
+    const scoped = active.filter(r => r.status === 'detected' && r.projectSource && r.project).length;
+    summary.splice(0, 2, ui(paired+' tabs',paired+' 个对话'),ui(scoped+' grouped',scoped+' 个已归组'));
+  }
   if (errors) summary.push(errors + ui(' errors',' 项出错'));
   el('#summary').textContent = summary.join(' · ');
   const counts = [active.length + (project ? 0 : view.more), count + errors, waiting.length];

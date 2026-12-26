@@ -1,0 +1,282 @@
+'use strict';
+
+importScripts('routes.js');
+const { route, same, chat, projectName, patterns } = globalThis.PetChats;
+const session = chrome.storage.session;
+const local = chrome.storage.local;
+let bridge;
+
+// Never expose the token to the scripts that identify a project's name.
+let configured = local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+
+async function request(connection, path, body, controller = new AbortController()) {
+  const timeout = setTimeout(() => controller.abort(), body ? 4000 : 24000);
+  try {
+    const response = await fetch('http://127.0.0.1:' + connection.port + '/browser/' + path, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'X-Pet-Token': connection.token, ...(body && { 'Content-Type': 'application/json' }) },
+      body: body ? JSON.stringify({ client: connection.client, ...body }) : undefined,
+      cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
+      signal: controller.signal
+    });
+    if (!response.ok) throw new Error('Desktop Pet unavailable');
+    if (!body) return await response.json();
+  } finally { clearTimeout(timeout); }
+}
+
+class Bridge {
+  constructor(port, token, state) {
+    this.port = port;
+    this.token = token;
+    this.client = state.client;
+    this.names = state.names || {};
+    this.hadTabs = !!state.hadTabs;
+    this.sent = new Map();
+    this.rescan = true;
+    this.revision = 0;
+  }
+
+  stop() {
+    clearTimeout(this.timer);
+    this.syncing?.abort();
+    this.waiting?.abort();
+  }
+
+  // Coalesce tab and group events. Do not leave the wait endpoint open on
+  // an empty browser, or run a page scan on each token of a streaming reply.
+  refresh(delay = 150) {
+    if (bridge !== this) return;
+    this.revision++;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.sync(), delay);
+  }
+
+  forget(tabId) {
+    this.sent.delete(tabId);
+    if (this.names[tabId]) {
+      delete this.names[tabId];
+      this.saveNames();
+    }
+  }
+
+  saveNames() {
+    session.set({ names: this.names }).catch(() => {});
+  }
+
+  async setProject(message, sender) {
+    if (sender.id !== chrome.runtime.id || sender.frameId !== 0 ||
+        (sender.documentLifecycle && sender.documentLifecycle !== 'active')) return false;
+    const identity = chat(sender.tab);
+    if (!identity || !same(identity, route(sender.url)) || message.link !== identity.link) return false;
+    const id = sender.tab.id;
+    const fresh = await chrome.tabs.get(id);
+    if (bridge !== this || !same(identity, chat(fresh))) return false;
+    const project = projectName(message.project, this.token);
+    if (project === this.names[id]?.project && same(identity, this.names[id])) return true;
+    if (!project && !this.names[id]) return true;
+    if (project) this.names[id] = { link: identity.link, scope: identity.scope, project };
+    else delete this.names[id];
+    this.saveNames();
+    this.refresh();
+    return true;
+  }
+
+  status(value) {
+    if (bridge !== this) return;
+    const key = JSON.stringify(value);
+    if (key === this.statusKey) return;
+    this.statusKey = key;
+    session.set({ status: value }).catch(() => {});
+  }
+
+  async sync() {
+    if (bridge !== this) return;
+    if (this.syncing) { this.dirty = true; return; }
+    const controller = this.syncing = new AbortController();
+    const revision = this.revision;
+    try {
+      // Matching host permissions suffice. Do not request global tabs access.
+      const tabs = await chrome.tabs.query({ url: patterns });
+      const found = new Map();
+      const groups = new Map();
+      for (const tab of tabs) {
+        const identity = chat(tab);
+        if (!identity || found.size >= 128) continue;
+        // Bind clicks to this observed route, including private project
+        // scope. Only the random revision leaves the extension.
+        const old = this.sent.get(tab.id);
+        identity.binding = same(old,identity) ? old.binding : crypto.randomUUID();
+        found.set(tab.id, identity);
+        if (tab.groupId >= 0 && !groups.has(tab.groupId)) {
+          groups.set(tab.groupId, chrome.tabGroups.get(tab.groupId)
+            .then(group => projectName(group.title, this.token)).catch(() => ''));
+        }
+      }
+      await Promise.all(groups.values());
+      if (bridge !== this || revision !== this.revision) return;
+      let changed = false;
+      for (const id of Object.keys(this.names)) {
+        if (!same(found.get(Number(id)), this.names[id])) { delete this.names[id]; changed = true; }
+      }
+      if (changed) this.saveNames();
+      const rows = [];
+      for (const tab of tabs) {
+        const identity = found.get(tab.id);
+        if (!identity) continue;
+        if (this.rescan) {
+          chrome.tabs.sendMessage(tab.id, { type: 'pet-project-rescan' }, { frameId: 0 }).catch(() => {});
+        }
+        const group = await groups.get(tab.groupId);
+        const project = group || this.names[tab.id]?.project || '';
+        rows.push({ tab: tab.id, binding:identity.binding, source: identity.source, link: identity.link, project,
+          projectSource: group ? 'group' : project ? 'auto' : 'none' });
+      }
+      this.rescan = false;
+      if (bridge !== this || revision !== this.revision) return;
+      if (!rows.length && this.waiting) {
+        // This cancellation is intentional. Do not re-arm the heartbeat
+        // while the empty snapshot is being acknowledged.
+        const old = this.waiting;
+        this.waiting = null;
+        old.abort();
+      }
+      if (rows.length || this.hadTabs) await request(this, 'sync', { tabs: rows }, controller);
+      if (bridge !== this) return;
+      if (this.hadTabs !== !!rows.length) {
+        this.hadTabs = !!rows.length;
+        await session.set({ hadTabs: this.hadTabs });
+      }
+      if (revision !== this.revision || bridge !== this) return;
+      this.sent = found;
+      this.status({ count: rows.length, named: rows.filter(row => row.project).length,
+        sources: rows.map(({source,projectSource}) => [source,projectSource]) });
+      if (rows.length && !this.waiting) void this.wait();
+    } catch {
+      this.status({ error: true });
+      this.refresh(10000);
+    } finally {
+      this.syncing = null;
+      if (this.dirty) { this.dirty = false; this.refresh(); }
+    }
+  }
+
+  async focus(command) {
+    const { tab, link, binding } = command;
+    const original = this.sent.get(tab);
+    if (!original || original.link !== link || original.binding !== binding) return false;
+    try {
+      const target = await chrome.tabs.get(tab);
+      if (bridge !== this || !same(original, chat(target)) || !same(original, this.sent.get(tab))) return false;
+      // Never navigate, open a new URL, submit input or match by tab title.
+      const active = await chrome.tabs.update(tab, { active: true });
+      if (bridge !== this || !same(original, chat(active)) || active.id !== tab) return false;
+      await chrome.windows.update(active.windowId, { focused: true });
+      const confirmed = await chrome.tabs.get(tab);
+      return bridge === this && confirmed.active && confirmed.windowId === active.windowId &&
+        same(original,chat(confirmed)) && same(original,this.sent.get(tab));
+    } catch { return false; }
+  }
+
+  async wait() {
+    const controller = this.waiting = new AbortController();
+    const start = Date.now();
+    let delay = 10000;
+    try {
+      const command = await request(this, 'wait?client=' + encodeURIComponent(this.client), null, controller);
+      if (bridge !== this || controller.signal.aborted) return;
+      if (typeof command?.id === 'string' && command.id.length && command.id.length <= 128) {
+        const ok = await this.focus(command);
+        if (bridge !== this) return;
+        await request(this, 'ack', { id: command.id, ok }, controller);
+        const source = route(command.link)?.source;
+        if (source) await session.set({ lastFocus:{ source,ok,at:Date.now() } });
+        delay = 120;
+      } else {
+        // An empty result is the heartbeat. Throttle a broken early responder.
+        delay = Math.max(0, 2000 - (Date.now() - start));
+      }
+    } catch {
+      // The local app may have quit. Never log URLs, labels or credentials.
+    } finally {
+      if (this.waiting === controller) {
+        this.waiting = null;
+        this.refresh(delay);
+      }
+    }
+  }
+}
+
+async function configure() {
+  const previous = bridge;
+  bridge = null;
+  previous?.stop();
+  await session.remove('status');
+  const { enabled, port, token } = await local.get(['enabled', 'port', 'token']);
+  const valid = enabled === true && Number.isInteger(port) && port > 0 && port <= 65535 &&
+    typeof token === 'string' && /^[!-~]{1,512}$/.test(token);
+  if (previous?.hadTabs && (!valid || previous.port !== port || previous.token !== token)) {
+    await request(previous, 'sync', { tabs: [] }).catch(() => {});
+  }
+  if (!valid) {
+    if (previous) {
+      for (const tab of await chrome.tabs.query({url:patterns})) {
+        if (!tab.incognito) chrome.tabs.sendMessage(tab.id,{type:'pet-project-off'},{frameId:0}).catch(() => {});
+      }
+    }
+    await session.remove(['names','hadTabs','lastFocus']);
+    return;
+  }
+  const state = await session.get(['client','names','hadTabs']);
+  if (!state.client) {
+    state.client = crypto.randomUUID();
+    await session.set({ client: state.client });
+  }
+  bridge = new Bridge(port, token, state);
+  bridge.refresh(0);
+}
+
+function reload() {
+  configured = configured.then(configure).catch(() => {});
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && ['enabled','port','token'].some(key => key in changes)) reload();
+});
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (message?.type === 'pet-ready') {
+    configured.then(() => reply(!!bridge && sender.id === chrome.runtime.id &&
+      !sender.tab?.incognito && sender.frameId === 0), () => reply(false));
+    return true;
+  }
+  if (message?.type !== 'pet-project') return;
+  configured.then(() => bridge?.setProject(message, sender)).then(ok => reply(!!ok), () => reply(false));
+  return true;
+});
+chrome.tabs.onUpdated.addListener((id, change, tab) => {
+  if (!bridge || tab.incognito) return;
+  if ('url' in change || change.status === 'complete') {
+    if (route(tab.url)) chrome.tabs.sendMessage(id,{ type:'pet-project-rescan' },{frameId:0}).catch(() => {});
+  }
+  const identity = chat(tab);
+  const old = bridge.sent.get(id) || bridge.names[id];
+  if (!identity && !old) return;
+  if (old && !same(old, identity)) {
+    bridge.forget(id);
+    bridge.refresh();
+  } else if ('url' in change || 'groupId' in change || change.status === 'complete') bridge.refresh();
+});
+function removed(id) {
+  if (bridge && (bridge.sent.has(id) || bridge.names[id] || bridge.syncing)) {
+    bridge.forget(id);
+    bridge.refresh();
+  }
+}
+chrome.tabs.onCreated.addListener(tab => { if (chat(tab)) bridge?.refresh(); });
+chrome.tabs.onRemoved.addListener(removed);
+chrome.tabs.onReplaced.addListener((_newId, oldId) => { removed(oldId); bridge?.refresh(); });
+chrome.tabs.onAttached.addListener(() => bridge?.refresh());
+chrome.tabGroups.onUpdated.addListener(() => bridge?.refresh());
+chrome.tabGroups.onRemoved.addListener(() => bridge?.refresh());
+chrome.runtime.onStartup.addListener(() => bridge?.refresh());
+chrome.runtime.onInstalled.addListener(() => bridge?.refresh());
+reload();

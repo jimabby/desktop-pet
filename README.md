@@ -16,7 +16,7 @@ is working**.
 Use Needs you to isolate prompts and errors. Later shows time remaining and lets you restore one reminder early.
 With the panel focused, press Up or Down to select a task, Enter to activate the focused button and Escape to close.
 
-点宠物旁的小铃铛打开任务列表。多个项目同时运行时，可在搜索框下方筛选项目。ChatGPT、Claude、Grok、Gemini 和 DeepSeek 各有自己的彩色标识。网页对话需要先在本地配置[浏览器脚本](hooks/pet-userscript.user.js)，Grok 和 DeepSeek 需已保存的会话。请勿分享配置过的脚本。
+点宠物旁的小铃铛打开任务列表。多个项目同时运行时，可在搜索框下方筛选项目。ChatGPT、Claude、Grok、Gemini 和 DeepSeek 各有自己的彩色标识。想直接切回 Chrome 原标签，请配置下方的扩展。想让桌宠提示生成状态，可以另外配置[网页脚本](hooks/pet-userscript.user.js)。
 
 按 / 或 ⌘/Ctrl + F 搜索当前栏的项目名或工具名，支持组合关键词。搜索会查找前八项之外的任务。只有一个匹配结果且有入口时按回车即可返回。多个结果时用上下键选择，在搜索框按 Esc 先清空搜索，再清除项目筛选，最后收起面板。搜索只在本次打开的面板中进行。
 角标优先显示待确认数，其次为出错数和运行数。
@@ -457,6 +457,18 @@ when a terminal tab cannot be identified, or `PET_OPEN_URL` for an explicit
 supported destination. Don't include credentials in URLs. The default
 `Cmd/Ctrl+Alt+Shift+J` shortcut handles the newest waiting prompt.
 
+### Chrome 原标签切换
+
+在 Chrome 扩展程序页用「加载已解压的扩展程序」选择本仓库的 [hooks/chrome](hooks/chrome) 目录。点击扩展图标，从桌宠「设置 → 高级」复制端口和本机令牌，保存并启用。刷新安装前已打开的 AI 对话。只在本地填写令牌，勿分享。
+
+桌宠识别 ChatGPT、Claude、Grok、Gemini、DeepSeek 的已保存对话。把不同网站的几个标签放进同一个命名标签组，就能按组名筛选。没有组名时，只尝试识别页面明确标出的项目或 ChatGPT 项目路径的短编号。无法识别时显示「仅对话」。短编号只帮助区分会话。点「回原标签」，扩展会检查标签页和对话地址是否仍然匹配。失效时请刷新任务列表。扩展面板显示各站的识别数和最近一次切回结果。
+
+### Original Chrome tabs
+
+Load [hooks/chrome](hooks/chrome) as an unpacked extension in Chrome. Open the extension, enter the port and local token shown in Desktop Pet settings under Advanced, and enable the connection. Refresh existing chats once. The extension recognizes saved chats only. A named Chrome tab group takes precedence over an explicit page project. A ChatGPT project URL can supply a short project code. Unidentified chats stay ungrouped. The popup reports matches per provider and the last switch result.
+
+When paired, Chrome sends the saved conversation URL without query or fragment, tab identifier, provider, project label and a random route revision to the local pet. No chat content or page titles are required. Incognito tabs are excluded. The token stays in extension-local storage. Disable and clear it in the popup. The app expires disconnected targets after 55 seconds. This optional connection works independently of process discovery.
+
 ### ChatGPT, Claude, Grok, Gemini and DeepSeek in a browser
 
 1. In a trusted userscript manager, review and add
@@ -468,7 +480,7 @@ supported destination. Don't include credentials in URLs. The default
 The script watches for streaming controls and sends status, an alias or a
 short label, and the canonical conversation URL to your pet. It excludes page
 titles, message content, query strings and fragments. Drafts have no return
-link. A saved chat opens in the default browser, possibly in a new tab.
+link. With just the userscript, a saved chat opens in the default browser, possibly in a new tab. The optional Chrome extension can return to an existing tab.
 UI changes on the sites can affect detection. Use the script menu to mark a
 turn as running or finished when automatic detection misses the stop button.
 Open the task panel to filter by project. Each provider has its own badge and

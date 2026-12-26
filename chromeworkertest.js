@@ -1,0 +1,132 @@
+'use strict';
+// Run the extension's real service worker against the real loopback app.
+// Only Chrome's tabs, windows, settings and events are in-memory fixtures.
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { setTimeout: pause } = require('node:timers/promises');
+const vm = require('node:vm');
+const { startControlServer } = require('./src/server');
+const { createBrowserBridge } = require('./src/browser-bridge');
+
+const event = () => ({ addListener(fn) { this.emit = fn; } });
+async function until(test, label) {
+  const deadline = Date.now() + 4000;
+  while (!test()) {
+    if (Date.now() > deadline) assert.fail(label);
+    await pause(15);
+  }
+}
+
+async function run() {
+  const token = randomUUID(), bridge = createBrowserBridge();
+  const links = ['chatgpt.com/c/' + randomUUID(), 'claude.ai/chat/' + randomUUID(),
+    'grok.com/c/' + randomUUID(), 'gemini.google.com/u/2/app/1234567890abcdef',
+    'chat.deepseek.com/a/chat/s/' + randomUUID(), 'chatgpt.com/c/' + randomUUID()]
+    .map(path => 'https://' + path);
+  const tabs = links.map((url,i) => ({ id:10+i, windowId:20+i, url, active:false,
+    title:'private title', groupId:i === 0 || i === 5 ? 8 : -1 }));
+  tabs[0].url = links[0].replace('/c/', '/g/g-p-abcdef-private/c/') + '?private=1#ignored';
+  tabs.push({ id:30, incognito:true, url:links[1] }, { id:31, url:'https://claude.ai/new' });
+  const state = {}, prefs = { enabled:true, token }, calls = [];
+  const find = id => tabs.find(tab => tab.id === id);
+  let unavailable = false;
+  const chrome = {
+    storage: {
+      local: {
+        async setAccessLevel(o) { assert.equal(o.accessLevel, 'TRUSTED_CONTEXTS'); },
+        async get() { return { ...prefs }; }
+      },
+      session: {
+        async get() { return structuredClone(state); },
+        async set(data) { Object.assign(state, structuredClone(data)); },
+        async remove(keys) { for (const key of [keys].flat()) delete state[key]; }
+      },
+      onChanged:event()
+    },
+    runtime:{ id:'test', onStartup:event(), onInstalled:event(), onMessage:event() },
+    tabs:{
+      onUpdated:event(), onCreated:event(), onRemoved:event(), onAttached:event(), onReplaced:event(),
+      async query() { return structuredClone(tabs); },
+      async sendMessage() {},
+      async get(id) {
+        if (unavailable) throw new Error('Tab unavailable');
+        return { ...find(id) };
+      },
+      async update(id, change) {
+        assert.deepEqual({ ...change }, { active:true });
+        calls.push(['tab',id]);
+        find(id).active = true;
+        return { ...find(id) };
+      }
+    },
+    tabGroups:{
+      onUpdated:event(), onRemoved:event(),
+      async get(id) { assert.equal(id,8); return { title:'同名项目' }; }
+    },
+    windows:{ async update(id, change) {
+      assert.deepEqual({ ...change }, { focused:true });
+      calls.push(['window',id]);
+    } }
+  };
+  const script = name => readFileSync(join(__dirname, 'hooks', 'chrome', name), 'utf8');
+  const env = vm.createContext({ chrome, URL, fetch, AbortController, crypto:require('node:crypto').webcrypto, setTimeout, clearTimeout,
+    importScripts: name => vm.runInContext(script(name), env, { filename:name }) });
+  const jump = row => bridge.jump(row.key, row.jumpId);
+  const project = name => new Promise(resolve => chrome.runtime.onMessage.emit(
+    { type:'pet-project', project:name, link:links[1] },
+    { id:'test', frameId:0, tab:tabs[1], url:tabs[1].url }, resolve));
+  let server;
+  try {
+    prefs.port = await new Promise((resolve,reject) => {
+      server = startControlServer(0, () => assert.fail('Unexpected state event'), {
+        browserBridge:bridge, getToken:() => token, onListen:resolve, onFatal:reject
+      });
+    });
+    vm.runInContext(script('worker.js'), env, { filename:'worker.js' });
+    await until(() => state.status?.count === 6, 'Six saved chats should be synced');
+    assert.deepEqual(bridge.list().map(row => row.link), links);
+    assert.equal(new Set(bridge.list().map(row => row.source)).size,5);
+    assert.ok(!JSON.stringify(bridge.list()).includes('private'));
+    assert.ok(await project('宅院'));
+    await until(() => bridge.list()[1]?.projectSource === 'auto', 'Automatic project label');
+    const rows = bridge.list();
+    assert.equal(rows[1].project,'宅院');
+    assert.equal(rows[0].project,'同名项目');
+    assert.equal(rows[0].project,rows[5].project);
+    assert.notEqual(rows[0].key,rows[5].key);
+    for (const [i,row] of rows.entries()) {
+      assert.equal(await jump(row),true,row.source);
+      assert.deepEqual(calls.splice(0), [['tab',10+i],['window',20+i]]);
+    }
+    unavailable = true;
+    assert.equal(await jump(rows[2]),false);
+    unavailable = false;
+    assert.deepEqual(calls,[]);
+    assert.equal(await jump(rows[2]),true);
+    assert.deepEqual(calls.splice(0), [['tab',12],['window',22]]);
+    // Same chat ID, but another ChatGPT project. Never activate a stale target.
+    tabs[0].url = tabs[0].url.replace('abcdef-private','fedcba-other');
+    assert.equal(await jump(rows[0]),false);
+    assert.deepEqual(calls,[]);
+    await until(() => bridge.list()[0]?.jumpId !== rows[0].jumpId, 'New scope needs new key');
+    assert.equal(await jump(rows[0]),false);
+    assert.deepEqual(calls,[]);
+    assert.ok(await project(''));
+    await until(() => bridge.list()[1]?.projectSource === 'none', 'Cleared project label');
+    assert.equal(await jump(rows[1]),false);
+    console.log('PASS Chrome worker + HTTP, five providers, same-name projects, exact tabs, stale scope and retry');
+  } finally {
+    prefs.enabled = false;
+    chrome.storage.onChanged.emit?.({ enabled:{} },'local');
+    if (chrome.storage.onChanged.emit) await vm.runInContext('configured',env);
+    bridge.close();
+    if (server?.listening) {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
+  }
+}
+
+run().catch(error => { console.error(error); process.exitCode = 1; });

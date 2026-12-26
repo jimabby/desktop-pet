@@ -1,0 +1,45 @@
+{
+  "manifest_version": 3,
+  "name": "Desktop Pet · AI Tabs",
+  "version": "1.0.0",
+  "minimum_chrome_version": "106",
+  "description": "Group saved AI chats by project and return to their original tabs from Desktop Pet.",
+  "incognito": "not_allowed",
+  "permissions": [
+    "storage",
+    "tabGroups"
+  ],
+  "host_permissions": [
+    "https://chatgpt.com/*",
+    "https://chat.openai.com/*",
+    "https://claude.ai/*",
+    "https://grok.com/*",
+    "https://gemini.google.com/*",
+    "https://chat.deepseek.com/*",
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "options_page": "options.html",
+  "action": {
+    "default_popup": "options.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
+        "https://claude.ai/*",
+        "https://grok.com/*",
+        "https://gemini.google.com/*",
+        "https://chat.deepseek.com/*"
+      ],
+      "js": [
+        "routes.js",
+        "project.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

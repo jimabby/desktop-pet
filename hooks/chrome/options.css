@@ -1,0 +1,24 @@
+* { box-sizing:border-box }
+body { margin:0; background:#f4f8f4; color:#153f36; font:14px/1.6 system-ui,sans-serif }
+main { width:360px; margin:0 auto; padding:20px }
+header { background:#153f36; padding:16px 20px; border-radius:14px 14px 0 0; color:#fff }
+header strong { color:#a8e4c6; font-size:12px; letter-spacing:0.6px }
+h1 { font-size:21px; margin:0 }
+#status { background:#d8efe1; font-weight:600; padding:9px 14px; border-radius:0 0 12px 12px }
+p { margin:14px 0 }
+#hint, small { color:#48665d; font-size:12px }
+label { display:block; margin-top:9px; font-size:13px; font-weight:600 }
+input, button { border-radius:8px; padding:8px 10px; font:inherit }
+input { border:1px solid #a6cdbd; width:100%; color:inherit; background:#fff }
+button { cursor:pointer; font-weight:600; background:#175b47; color:#fff; border:0 }
+#disconnect { background:#d9e8de; color:#174739 }
+button:hover { filter:brightness(0.94) }
+:focus-visible { outline:2px solid #4e8871; outline-offset:2px }
+#error { color:#9e3526; font-size:13px }
+.actions { display:flex; flex-wrap:wrap; gap:8px; margin:16px 0 }
+small { display:block }
+
+#report { padding:6px 12px; border-radius:0 0 12px 12px; background:white }
+#report div { display:flex; justify-content:space-between; gap:8px; padding:3px 0; font-weight:600 }
+#report span { text-align:right; font-weight:400; color:#346554 }
+#focus:not(:empty) { padding:6px; text-align:center; color:#165742 }

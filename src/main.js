@@ -672,6 +672,9 @@ function wakeSnoozedConfirms(forceKey = null) {
 // Notification, then reminders); while one is open, further confirms from the
 // same session are that prompt again, not new ones.
 let tasks, quick;
+const browserBridge = require('./browser-bridge').createBrowserBridge({ changed: () => {
+  if (tasks) pushActivity();
+} });
 const openConfirms = new Map(); // key -> { at, source, session, text, link }
 
 function sourceKey(state) {
@@ -2021,7 +2024,7 @@ if (!app.requestSingleInstanceLock()) {
     store = createStore(app);
     // Focus timers are not resumed across process restarts.
     store.set('quietFocus', false);
-    tasks = createTaskManager({ store, sessions, openConfirms, acknowledgeConfirm, shell, ui, changed: pushActivity });
+    tasks = createTaskManager({ browserBridge, store, sessions, openConfirms, acknowledgeConfirm, shell, ui, changed: pushActivity });
     quick = require('./quick-tasks').installQuickTasks({
       BrowserWindow, ipcMain, screen, getPet: () => win, tasks, store, ui, sourceLabel,
       openConfirms, acknowledgeConfirm, wakeSnoozedConfirms, openStats, pushSettings,
@@ -2140,6 +2143,7 @@ if (!app.requestSingleInstanceLock()) {
         if (win && !win.isDestroyed()) win.webContents.send('ai-state', forwarded);
       },
       {
+        browserBridge,
         getToken: effectiveToken,
         // Persist wherever we actually landed so the hook can find the pet even
         // if 7337 was taken and the server fell back to another port.

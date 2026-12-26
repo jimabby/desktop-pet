@@ -8,7 +8,7 @@ const labels = {
   web: ['Open link', '打开链接'], app: ['Show app', '切回应用']
 };
 
-function createTaskManager({ store, sessions, openConfirms, acknowledgeConfirm, shell, ui,
+function createTaskManager({ browserBridge, store, sessions, openConfirms, acknowledgeConfirm, shell, ui,
   platform = process.platform, scan = discover, clock = Date.now, exec, changed = () => {} }) {
   const supported = ['darwin', 'linux'].includes(platform);
   const enabled = () => supported && store.get('discoverTools') === true;
@@ -78,12 +78,41 @@ function createTaskManager({ store, sessions, openConfirms, acknowledgeConfirm, 
   function view(row) {
     // Window handles, editor paths and chat URLs stay in the main process.
     const { link, app, pid, ...rest } = row;
+    if (row.browser) return { ...rest, ...describe(row), jumpLabel:ui('Return to tab','回原标签') };
+    if (rest.projectSource === 'none' && link && rest.session?.startsWith('web:')) rest.project = '';
     return { ...rest, ...describe(row) };
   }
   function snapshot({ refresh = true } = {}) {
     if (refresh) void poll();
     const rows = sessions.list();
-    const visible = rows.map(view);
+    const tabs = !store.get('presentation') && browserBridge ? browserBridge.list() : [];
+    const visible = [];
+    // Pair web status with *one* unambiguous matching tab only. Keep two
+    // copies of the same chat in different windows as separate targets.
+    const live = new Map();
+    for (const row of rows) {
+      if (row.link && row.session?.startsWith('web:') && tabs.some(t => t.link === row.link && t.source === row.source)) {
+        const previous = live.get(row.link);
+        if (!previous || previous.updatedAt < row.updatedAt) live.set(row.link,row);
+      } else visible.push(view(row));
+    }
+    for (const tab of tabs) {
+      const event = live.get(tab.link);
+      const item = view(tab);
+      if (event && tabs.filter(t => t.link === tab.link).length === 1) {
+        if (event.projectSource === 'manual' || (!tab.project && event.projectSource === 'auto')) {
+          item.project = event.project;
+          item.projectSource = event.projectSource;
+        }
+        if (['busy','done','error'].includes(event.status)) {
+          item.detected = false;
+          item.status = event.status;
+          item.startedAt = event.startedAt;
+          item.updatedAt = event.updatedAt;
+        }
+      }
+      visible.push(item);
+    }
     if (allowed()) {
       for (const item of found.values()) {
         // An app-level target (e.g. Warp) may host several projects.
@@ -104,11 +133,27 @@ function createTaskManager({ store, sessions, openConfirms, acknowledgeConfirm, 
     };
   }
   async function jump(key, expected) {
+    if (typeof key === 'string' && key.startsWith('browser:')) {
+      if (store.get('presentation') || !browserBridge || !(await browserBridge.jump(key, expected))) {
+        throw new Error(ui('Tab changed or closed. Refresh the list.', '标签页已切换或关闭，请刷新列表。'));
+      }
+      return ui('Returned to the original tab.', '已返回原标签页。');
+    }
     const prompt = openConfirms.get(key);
     const row = prompt || sessions.get(key) || (allowed() && found.get(key));
     const t = target(row);
     const missing = ui('Target changed or unavailable. Refresh the task list.', '目标已变更或不可用，请刷新任务列表。');
     if (!t || (expected != null && expected !== row.jumpId)) throw new Error(missing);
+    // The notification and the full inbox may still have the userscript
+    // session key. Do not spawn a duplicate tab when an exact one is paired.
+    if (browserBridge && row.session?.startsWith('web:') && t.kind === 'chat') {
+      const matches = browserBridge.list().filter(tab => tab.link === row.link && tab.source === row.source);
+      if (matches.length) {
+        if (matches.length !== 1 || store.get('presentation') ||
+            !(await browserBridge.jump(matches[0].key,matches[0].jumpId))) throw new Error(missing);
+        return ui('Returned to the original tab.', '已返回原标签页。');
+      }
+    }
     if (opening.has(key)) throw new Error(ui('Switch already in progress.', '正在切换，请稍候。'));
     opening.add(key);
     try {

@@ -211,10 +211,11 @@ require(path.resolve('src/main.js'));
   ok('a working hotkey clears the error', !(await ipcHandlers.get('settings:get')()).hotkeyErrors.confirmHotkey);
 
   // --- per-session confirms through the real control server ---
-  const post = (body) => new Promise((resolve) => {
+  const post = (body) => new Promise((resolve, reject) => {
     const data = JSON.stringify(body);
-    const req = require('http').request({ host: '127.0.0.1', port: 7391, path: '/state', method: 'POST',
+    const req = require('http').request({ agent: false, host: '127.0.0.1', port: 7391, path: '/state', method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Pet-Token': fresh } }, (res) => { res.resume(); res.on('end', resolve); });
+    req.on('error', reject);
     req.end(data);
   });
   const confirms = async () => (await ipcHandlers.get('stats:get')()).perAi
