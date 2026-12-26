@@ -27,7 +27,7 @@ async function test(language) {
   const get = id => fields.get(id);
   const actions = [];
   const prefs = {};
-  const chrome = { i18n:{getUILanguage:() => language}, storage:{
+  const chrome = { runtime:{async sendMessage(m){ assert.equal(m.type,'pet-check-sites'); return true; }}, i18n:{getUILanguage:() => language}, storage:{
     local:{
       async get() { return prefs; },
       async setAccessLevel({accessLevel}) { actions.push(accessLevel); },
@@ -61,7 +61,13 @@ async function test(language) {
   for (const field of fields.values()) assert(!field.textContent.includes(data.token));
   const ui = (a,b) => language.startsWith('zh') ? a : b;
   const update = type => changed({status:{newValue:{count:1,named:0,sources:[['gemini',type]]}}},'session');
+  changed({status:{newValue:{count:0,named:0,sources:[],openSites:providers}}},'session');
+  for (const site of providers) assert.equal(get(site+'State').textContent,ui('已打开 · 无对话地址','Open · no chat link'));
+  assert.equal(get('landing').hidden,false);
+  await get('check').onclick();
+  assert.ok(get('checkResult').textContent.includes(ui('不会刷新','will not reload')));
   update('pending');
+  assert.equal(get('landing').hidden,true);
   assert.equal(get('pending').hidden,false);
   assert.equal(get('geminiState').textContent,ui('待确认 1','pending 1'));
   update('none');
@@ -84,6 +90,7 @@ async function test(language) {
   assert.equal(get('status').textContent,ui('所有站点已暂停','All sites paused'));
   await get('disconnect').onclick();
   assert.equal(prefs.enabled,false);
+  assert.equal(get('check').hidden,true);
   assert.equal(prefs.token,'');
   get('port').valueAsNumber = 7337;
   get('token').value = 'another-test-value';

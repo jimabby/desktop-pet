@@ -49,7 +49,7 @@ async function run() {
       },
       onChanged:event()
     },
-    runtime:{ id:'test', onStartup:event(), onInstalled:event(), onMessage:event() },
+    runtime:{ id:'test', getURL:path=>'chrome-extension://test/'+path, onStartup:event(), onInstalled:event(), onMessage:event() },
     tabs:{
       onUpdated:event(), onCreated:event(), onRemoved:event(), onAttached:event(), onReplaced:event(),
       async query() { return structuredClone(tabs); },
@@ -181,6 +181,24 @@ async function run() {
     });
     env = startWorker();
     await until(() => state.status?.count === 6, 'Six saved chats should be synced');
+    assert.deepEqual(state.status.openSites, ['claude']);
+    const check = url => new Promise(resolve => chrome.runtime.onMessage.emit({type:'pet-check-sites'}, {id:'test',url},resolve));
+    assert.equal(await check(tabs[1].url),false);
+    assert.equal(await check(chrome.runtime.getURL('options.html')),true);
+    const guest = {id:40,url:'https://grok.com/?secret=anonymous',groupId:91};
+    tabs.push(guest);
+    chrome.tabs.onCreated.emit(guest);
+    await until(()=>state.status?.openSites.includes('grok'),'Landing page detected');
+    assert.equal(bridge.list().length,6);
+    assert.ok(!JSON.stringify(state).includes('anonymous'));
+    guest.url = 'https://example.org/';
+    chrome.tabs.onUpdated.emit(guest.id,{url:guest.url},guest);
+    await until(()=>!state.status?.openSites.includes('grok'),'Navigation clears guest');
+    guest.url = 'https://chat.deepseek.com/sign_up';
+    chrome.tabs.onUpdated.emit(guest.id,{url:guest.url},guest);
+    await until(()=>state.status?.openSites.includes('deepseek'),'Signup is not a conversation');
+    closeTab(guest);
+    await until(()=>!state.status?.openSites.includes('deepseek'),'Closed guest gone');
     await testSinglePageChat();
     assert.deepEqual(bridge.list().map(row => row.link), links);
     assert.equal(new Set(bridge.list().map(row => row.source)).size,5);
@@ -246,6 +264,7 @@ async function run() {
     chrome.tabs.onUpdated.emit(tabs[1].id,{status:'complete'},tabs[1]);
     await until(() => state.status?.count === 5,'Claude withdrawn');
     assert.ok(!state.names?.[11]);
+    assert.ok(!state.status.openSites.includes('claude'));
     assert.ok(!bridge.list().some(r => r.source === 'claude'));
     assert.ok(!JSON.stringify(state).includes('Late private label'));
     assert.deepEqual(pageMessages.filter(([id]) => [11,30,31].includes(id)),

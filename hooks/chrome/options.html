@@ -22,7 +22,10 @@
       <small id="sitesHint">取消勾选即可停止该站点的项目识别，移除对应任务卡。保留原标签页。</small>
       <small id="sitesError" role="alert"></small>
     </fieldset>
-    <small id="pending" hidden>有页面尚未报告项目。请等页面加载完成，或取消勾选后重新勾选该站点。匿名对话刷新后可能丢失。</small>
+    <small id="landing" hidden>网站已打开，但链接还不能定位具体对话。请打开有独立网址的对话。首页和登录页不会生成任务卡。</small>
+    <small id="pending" hidden>网页尚未确认项目。可重新检查，或给对话所在的 Chrome 标签组命名。刷新页面可能丢失匿名对话。</small>
+    <button type="button" id="check" hidden>重新检查对话和项目</button>
+    <small id="checkResult" role="status"></small>
     <small id="focus" role="status"></small>
     <p id="intro">把同一项目的对话加入一个 Chrome 标签组，用项目名给组命名。桌宠会优先使用组名，其次识别网页明确标注的项目。两者都没有时，项目留空。</p>
     <button type="button" id="pair">从本机文件配对</button>

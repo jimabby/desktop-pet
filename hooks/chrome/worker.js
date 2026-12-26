@@ -46,6 +46,9 @@ class Bridge {
     this.hadTabs = !!state.hadTabs;
     this.probed = false;
     this.sent = new Map();
+    // Keep tab IDs only in memory for closing or navigating away from
+    // landing pages. Never send a login, settings or new-chat URL to the pet.
+    this.landing = new Map();
     this.reads = new Map();
     this.rescan = true;
     // A URL proves the tab can be focused. Only a report from the current
@@ -62,7 +65,7 @@ class Bridge {
 
   applySelection() {
     this.urls = patterns.filter(url => this.allows(url));
-    for (const map of [this.sent, this.checked]) {
+    for (const map of [this.sent, this.checked, this.landing]) {
       for (const [id, identity] of map) if (!this.allowed.has(identity.source)) map.delete(id);
     }
     let changed = false;
@@ -108,6 +111,7 @@ class Bridge {
 
   forget(tabId) {
     this.reads.delete(tabId);
+    this.landing.delete(tabId);
     this.sent.delete(tabId);
     this.checked.delete(tabId);
     if (this.names[tabId]) {
@@ -208,11 +212,16 @@ class Bridge {
       // Matching host permissions suffice. Do not request global tabs access.
       const tabs = this.urls.length ? await chrome.tabs.query({url:this.urls}) : [];
       if (bridge !== this || revision !== this.revision) return;
-      const found = new Map();
+      const found = new Map(), landing = new Map();
       const groups = new Map();
       for (const tab of tabs) {
         const identity = chat(tab);
-        if (!identity || !this.allowed.has(identity.source) || found.size >= 128) continue;
+        if (!identity) {
+          if (!tab.incognito && !tab.pendingUrl && Number.isInteger(tab.id) && tab.id >= 0 && this.allows(tab.url))
+            landing.set(tab.id, {source:provider(tab.url)});
+          continue;
+        }
+        if (!this.allowed.has(identity.source) || found.size >= 128) continue;
         // Bind clicks to this observed route, including private project
         // scope. Only the random revision leaves the extension.
         const old = this.sent.get(tab.id);
@@ -264,6 +273,7 @@ class Bridge {
       }
       if (revision !== this.revision || bridge !== this) return;
       this.sent = found;
+      this.landing = landing;
       this.rescan = false;
       for (const id of scans) void this.readProject(id);
       // Store only provider and evidence type in the options report.
@@ -276,7 +286,8 @@ class Bridge {
         return [source,type];
       });
       const named = sources.filter(([,type]) => type === 'group' || type === 'auto').length;
-      this.status({ count: rows.length, named, sources });
+      const openSites = [...new Set([...landing.values()].map(item => item.source))];
+      this.status({ count: rows.length, named, sources, openSites });
       if (rows.length && !this.waiting) void this.wait();
     } catch {
       this.status({ error: true });
@@ -380,6 +391,16 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
 });
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (message?.type === 'pet-check-sites') {
+    // Only the popup/options page, never content scripts or a website.
+    configured.then(() => {
+      if (!bridge || sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('options.html')) return reply(false);
+      bridge.rescan = true;
+      bridge.refresh(0);
+      reply(true);
+    }, () => reply(false));
+    return true;
+  }
   if (message?.type === 'pet-ready') {
     configured.then(() => reply(!!bridge && sender.id === chrome.runtime.id &&
       !sender.tab?.incognito && sender.frameId === 0 && bridge.allows(sender.url)), () => reply(false));
@@ -392,7 +413,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 chrome.tabs.onUpdated.addListener((id, change, tab) => {
   if (!bridge || tab.incognito) return;
   if (!bridge.allows(tab.url)) {
-    if (bridge.sent.has(id) || bridge.names[id] || bridge.checked.has(id)) {
+    if (bridge.landing.has(id) || bridge.sent.has(id) || bridge.names[id] || bridge.checked.has(id)) {
       bridge.forget(id);
       bridge.refresh();
     }
@@ -404,7 +425,10 @@ chrome.tabs.onUpdated.addListener((id, change, tab) => {
   }
   const identity = chat(tab);
   const old = bridge.sent.get(id) || bridge.names[id];
-  if (!identity && !old) return;
+  if (!identity && !old) {
+    if (!bridge.landing.has(id) || 'url' in change || change.status === 'complete') bridge.refresh();
+    return;
+  }
   if (old && !same(old, identity)) {
     bridge.forget(id);
     bridge.refresh();
@@ -414,12 +438,12 @@ chrome.tabs.onUpdated.addListener((id, change, tab) => {
   }
 });
 function removed(id) {
-  if (bridge && (bridge.sent.has(id) || bridge.names[id] || bridge.checked.has(id) || bridge.syncing)) {
+  if (bridge && (bridge.landing.has(id) || bridge.sent.has(id) || bridge.names[id] || bridge.checked.has(id) || bridge.syncing)) {
     bridge.forget(id);
     bridge.refresh();
   }
 }
-chrome.tabs.onCreated.addListener(tab => { if (bridge?.allows(tab.url) && chat(tab)) bridge.refresh(); });
+chrome.tabs.onCreated.addListener(tab => { if (!tab.incognito && bridge?.allows(tab.url)) bridge.refresh(); });
 chrome.tabs.onRemoved.addListener(removed);
 chrome.tabs.onReplaced.addListener((_newId, oldId) => { removed(oldId); bridge?.refresh(); });
 chrome.tabs.onAttached.addListener(() => bridge?.refresh());

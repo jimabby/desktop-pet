@@ -18,6 +18,9 @@ button:hover { filter:brightness(0.94) }
 .actions { display:flex; flex-wrap:wrap; gap:8px; margin:16px 0 }
 small:not([hidden]) { display:block }
 #pending { padding:8px; color:#744019; background:#fff4df; border-radius:8px }
+#check { margin:6px 0; width:100%; color:#175b47; background:#e5f3ed }
+#landing { padding:6px 0 }
+#checkResult:empty { display:none }
 #pair { width:100%; margin-bottom:5px }
 #path { overflow-wrap:anywhere }
 

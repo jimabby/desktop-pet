@@ -8,7 +8,9 @@ if (!zh) {
     heading: 'Return to an AI chat',
     sitesLabel: 'Sites to include',
     sitesHint: 'Uncheck a site to stop project detection and remove its task cards. Your tabs stay open.',
-    pending: 'Still waiting for a page to report its project. Wait for the tab to load or uncheck and recheck its site. Reloading may lose an anonymous chat.',
+    pending: 'A page has not confirmed its project. Check again or name the Chrome tab group. Reloading may lose an anonymous chat.',
+    landing: 'Site open, but the link does not identify a chat. Open a conversation with its own URL. Home and sign-in pages do not create task cards.',
+    check: 'Check chats and projects again',
     intro: 'Give a Chrome tab group the name of your project. Desktop Pet uses that name first, then an explicit project label from the site. Otherwise the project stays blank.',
     hint: 'Copy the local port and token from Desktop Pet settings under Advanced.',
     pair: 'Pair from local file',
@@ -40,6 +42,9 @@ function status(state) {
     else text = label('已连接 · ' + state.count + ' 个对话，' + state.named + ' 个有项目名',
       'Connected · ' + state.count + (state.count === 1 ? ' chat, ' : ' chats, ') + state.named + ' with a project');
   }
+  el('check').hidden = !enabled || !sites.some(site => el(site).checked);
+  if (el('check').hidden) el('checkResult').textContent = '';
+  el('landing').hidden = true;
   el('pending').hidden = !enabled || !state?.sources?.some(([site,type]) => type === 'pending' && el(site)?.checked);
   for (const key of sites) {
     const value = el(key + 'State');
@@ -52,11 +57,25 @@ function status(state) {
       ['none',label('仅对话','chat only')],['pending',label('待确认','pending')]]
       .map(([type,title]) => [types.filter(t => t === type).length,title])
       .filter(([count]) => count).map(([count,title]) => title + ' ' + count);
-    value.textContent = enabled && state?.sources ? details.join(' · ') || label('未发现','Not found') : '';
+    if (enabled && !details.length && state?.openSites?.includes(key)) {
+      value.textContent = label('已打开 · 无对话地址','Open · no chat link');
+      el('landing').hidden = false;
+    } else value.textContent = enabled && state?.sources ? details.join(' · ') || label('未发现','Not found') : '';
   }
   el('status').textContent = text;
   el('disconnect').hidden = !enabled;
 }
+
+el('check').onclick = async () => {
+  if (!enabled || el('check').disabled) return;
+  el('check').disabled = true;
+  let ok = false;
+  try { ok = await chrome.runtime.sendMessage({type:'pet-check-sites'}); } catch {}
+  el('checkResult').textContent = !enabled ? '' : ok
+    ? label('已请求检查，标签页不会刷新。','Check requested. Your tabs will not reload.')
+    : label('无法检查，请确认已连接。','Check unavailable. Verify your connection.');
+  el('check').disabled = false;
+};
 
 async function load(keepPort = false) {
   const prefs = await chrome.storage.local.get(['port','enabled',...sites.map(site => 'allow.' + site)]);
