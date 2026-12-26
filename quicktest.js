@@ -42,3 +42,13 @@ for (let x=-700;x<200;x+=53) for(let y=-580;y<700;y+=97) {
   assert(b.x>=-510 && b.y>=-210 && b.x+b.width<=0 && b.y+b.height<=370);
 }
 console.log('PASS project search scope, narrow displays and negative monitor coordinates');
+
+const fullArea = { x: 0, y: 0, width: 1440, height: 900 };
+const anchor = { x: 1180, y: 610, width: 180, height: 220 };
+const five = placement(anchor, fullArea, 5);
+assert(five.height >= 570 && five.width >= 350);
+assert.deepEqual(placement(anchor, fullArea, 19), five);
+assert(placement(anchor, fullArea, 3).height < placement(anchor, fullArea, 4).height);
+const tight = placement(anchor, { x: -320, y: 35, width: 320, height: 375 }, 5);
+assert.deepEqual(tight, { x: -320, y: 35, width: 320, height: 375 });
+console.log('PASS panel fits five short rows when space permits and respects smaller work areas');

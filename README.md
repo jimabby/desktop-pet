@@ -16,7 +16,9 @@ is working**.
 Use Needs you to isolate prompts and errors. Later shows time remaining and lets you restore one reminder early.
 With the panel focused, press Up or Down to select a task, Enter to activate the focused button and Escape to close.
 
-点宠物旁的小铃铛打开任务列表。按 / 或 ⌘/Ctrl + F 搜索当前栏的项目名或工具名，支持组合关键词。搜索会查找前八项之外的任务。只有一个匹配结果且有入口时按回车即可返回。多个结果时用上下键选择，Esc 先清空搜索，再关闭面板。搜索只在本次打开的面板中进行。
+点宠物旁的小铃铛打开任务列表。多个项目同时运行时，可在搜索框下方筛选项目。ChatGPT、Claude、Grok、Gemini 和 DeepSeek 各有自己的彩色标识。网页对话需要先在本地配置[浏览器脚本](hooks/pet-userscript.user.js)，Grok 和 DeepSeek 需已保存的会话。请勿分享配置过的脚本。
+
+按 / 或 ⌘/Ctrl + F 搜索当前栏的项目名或工具名，支持组合关键词。搜索会查找前八项之外的任务。只有一个匹配结果且有入口时按回车即可返回。多个结果时用上下键选择，在搜索框按 Esc 先清空搜索，再清除项目筛选，最后收起面板。搜索只在本次打开的面板中进行。
 角标优先显示待确认数，其次为出错数和运行数。
 等待最久的请求排在最前。点项目跳回已连接的工具，点「稍后提醒」将这一项延后 5 分钟。
 「仅角标提醒」保留状态，关闭自动任务气泡、提示音和系统通知，再点一次恢复。

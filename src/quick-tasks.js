@@ -34,8 +34,9 @@ function queue(snapshot, now, limit = 8) {
     delayed: delayed.slice(0, limit), delayedCount: delayed.length };
 }
 
-function placement(pet, area) {
-  const width = Math.min(334, area.width), height = Math.min(486, area.height);
+function placement(pet, area, rows = 0) {
+  const width = Math.min(rows >= 4 ? 360 : 334, area.width);
+  const height = Math.min(rows >= 5 ? 582 : rows === 4 ? 520 : 486, area.height);
   const offset = Math.round(pet.width * .84);
   const right = pet.x + offset, left = pet.x + pet.width - offset - width;
   const edge = area.x + area.width, bottom = area.y + area.height;
@@ -77,7 +78,10 @@ function installQuickTasks({ BrowserWindow, ipcMain, screen, getPet, tasks, stor
     if (panel) { close(); return; }
     stopMotion?.();
     const bounds = pet.getBounds();
-    const p = new BrowserWindow({ ...placement(bounds, screen.getDisplayMatching(bounds).workArea),
+    // Size once at opening. A new reply must not move a button mid-click.
+    const initial = queue(tasks.snapshot({ refresh: false }), Date.now(), 5);
+    const rows = Math.max(initial.rows.length, initial.delayed.length);
+    const p = new BrowserWindow({ ...placement(bounds, screen.getDisplayMatching(bounds).workArea, rows),
       show: false, frame: false, transparent: true, resizable: false, fullscreenable: false,
       skipTaskbar: true, alwaysOnTop: true, hasShadow: false,
       webPreferences: { preload: path.join(__dirname, 'quick-preload.js'), sandbox: true,
@@ -87,7 +91,7 @@ function installQuickTasks({ BrowserWindow, ipcMain, screen, getPet, tasks, stor
     const align = () => {
       if (panel !== p || p.isDestroyed() || pet.isDestroyed()) return;
       const b = pet.getBounds();
-      const next = placement(b, screen.getDisplayMatching(b).workArea);
+      const next = placement(b, screen.getDisplayMatching(b).workArea, rows);
       const old = p.getBounds();
       if (Object.keys(next).some(k => old[k] !== next[k])) p.setBounds(next);
     };
