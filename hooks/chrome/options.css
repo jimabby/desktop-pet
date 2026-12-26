@@ -14,14 +14,18 @@ button { cursor:pointer; font-weight:600; background:#175b47; color:#fff; border
 #disconnect { background:#d9e8de; color:#174739 }
 button:hover { filter:brightness(0.94) }
 :focus-visible { outline:2px solid #4e8871; outline-offset:2px }
-#error { color:#9e3526; font-size:13px }
+#error, #sitesError { color:#9e3526; font-size:13px }
 .actions { display:flex; flex-wrap:wrap; gap:8px; margin:16px 0 }
 small:not([hidden]) { display:block }
 #pending { padding:8px; color:#744019; background:#fff4df; border-radius:8px }
 #pair { width:100%; margin-bottom:5px }
 #path { overflow-wrap:anywhere }
 
-#report { padding:6px 12px; border-radius:0 0 12px 12px; background:white }
-#report div { display:flex; justify-content:space-between; gap:8px; padding:3px 0; font-weight:600 }
-#report span { text-align:right; font-weight:400; color:#346554 }
+#sites { margin:14px 0 8px; padding:0 12px 10px; border:1px solid #c6dfd1; border-radius:12px; background:white }
+#sites legend { font-weight:600; padding:0 6px }
+#sites label { display:flex; align-items:center; gap:8px; min-height:32px; margin:0; cursor:pointer }
+#sites label:hover { background:#f4f8f4 }
+#sites input { width:16px; height:16px; margin:0; flex:none; accent-color:#175b47; cursor:pointer }
+#sites span { margin-left:auto; text-align:right; font-weight:400; color:#346554 }
+#sitesHint { margin-top:5px }
 #focus:not(:empty) { padding:6px; text-align:center; color:#165742 }

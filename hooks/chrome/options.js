@@ -6,6 +6,8 @@ if (!zh) {
   document.documentElement.lang = 'en';
   const english = {
     heading: 'Return to an AI chat',
+    sitesLabel: 'Sites to include',
+    sitesHint: 'Uncheck a site to stop project detection and remove its task cards. Your tabs stay open.',
     pending: 'Still waiting for a page to report its project. If loading is complete, save drafts before refreshing that chat tab.',
     intro: 'Give a Chrome tab group the name of your project. Desktop Pet uses that name first, then an explicit project label from the site. Otherwise the project stays blank.',
     hint: 'Copy the local port and token from Desktop Pet settings under Advanced.',
@@ -19,9 +21,10 @@ if (!zh) {
 }
 
 const names = {chatgpt:'ChatGPT',claude:'Claude',grok:'Grok',gemini:'Gemini',deepseek:'DeepSeek'};
+const sites = Object.keys(names);
 function focused(target) {
   const name = names[target?.source];
-  el('focus').textContent = !enabled || !name ? '' :
+  el('focus').textContent = !enabled || !name || !el(target.source).checked ? '' :
     new Date(target.at).toLocaleTimeString() + ' · ' + name + (target.ok
       ? label(' 已切回原标签', ' returned to original tab')
       : label(' 未能确认切换，请刷新', ' could not confirm switch'));
@@ -31,40 +34,62 @@ function status(state) {
   const on = enabled && !state;
   let text = on ? label('正在连接…', 'Connecting…') : label('已关闭', 'Disabled');
   if (enabled && state) {
-    if (state.error) text = label('未连上桌宠，请检查桌宠、端口和令牌。', 'Check that Desktop Pet is running and the port and token match.');
+    if (!sites.some(site => el(site).checked)) text = label('所有站点已暂停', 'All sites paused');
+    else if (state.error) text = label('未连上桌宠，请检查桌宠、端口和令牌。', 'Check that Desktop Pet is running and the port and token match.');
     else if (!state.count) text = label('已连接桌宠，请打开已保存的 AI 对话。', 'Connected. Open a saved AI conversation.');
     else text = label('已连接 · ' + state.count + ' 个对话，' + state.named + ' 个有项目名',
       'Connected · ' + state.count + (state.count === 1 ? ' chat, ' : ' chats, ') + state.named + ' with a project');
   }
-  const report = el('report');
-  report.replaceChildren();
-  el('pending').hidden = !enabled || !state?.sources?.some(([,type]) => type === 'pending');
-  report.hidden = !enabled || !state?.sources?.length;
-  if (!report.hidden) for (const [key,name] of Object.entries(names)) {
-    const types = state.sources.filter(row => row[0] === key).map(row => row[1]);
-    const row = document.createElement('div');
-    const value = document.createElement('span');
+  el('pending').hidden = !enabled || !state?.sources?.some(([site,type]) => type === 'pending' && el(site)?.checked);
+  for (const key of sites) {
+    const value = el(key + 'State');
+    if (!el(key).checked) {
+      value.textContent = label('已暂停','Paused');
+      continue;
+    }
+    const types = state?.sources?.filter(row => row[0] === key).map(row => row[1]) || [];
     const details = [['group',label('标签组','group')],['auto',label('网页项目','page')],['code',label('项目代号','project code')],
       ['none',label('仅对话','chat only')],['pending',label('待刷新','refresh')]]
       .map(([type,title]) => [types.filter(t => t === type).length,title])
       .filter(([count]) => count).map(([count,title]) => title + ' ' + count);
-    value.textContent = details.join(' · ') || label('未发现','Not found');
-    row.append(name,value);
-    report.append(row);
+    value.textContent = enabled && state?.sources ? details.join(' · ') || label('未发现','Not found') : '';
   }
   el('status').textContent = text;
   el('disconnect').hidden = !enabled;
 }
 
-async function load() {
-  const prefs = await chrome.storage.local.get(['port','enabled']);
-  el('port').value = prefs.port || 7337;
+async function load(keepPort = false) {
+  const prefs = await chrome.storage.local.get(['port','enabled',...sites.map(site => 'allow.' + site)]);
+  if (!keepPort) el('port').value = prefs.port || 7337;
   enabled = !!prefs.enabled;
+  for (const site of sites) el(site).checked = prefs['allow.' + site] !== false;
   const session = await chrome.storage.session.get(['status','lastFocus']);
   status(session.status);
   focused(session.lastFocus);
+  el('sites').disabled = false;
+}
+for (const site of sites) {
+  const input = el(site);
+  input.onchange = async () => {
+    const include = input.checked;
+    input.disabled = true;
+    el('sitesError').textContent = '';
+    try {
+      // One key per site so concurrent popups cannot undo each other's choices.
+      await chrome.storage.local.set({ ['allow.' + site]: include });
+    } catch {
+      input.checked = !include;
+      el('sitesError').textContent = label('站点设置未保存，请重试。','Could not save your selection. Please try again.');
+    } finally {
+      input.disabled = false;
+    }
+  };
 }
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local') {
+    if ('enabled' in changes || 'port' in changes) void load();
+    else if (sites.some(site => 'allow.' + site in changes)) void load(true);
+  }
   if (area === 'session' && changes.lastFocus) focused(changes.lastFocus.newValue);
   if (area === 'session' && changes.status) status(changes.status.newValue);
 });

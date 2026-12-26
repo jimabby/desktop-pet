@@ -109,16 +109,32 @@
     clearTimeout(timer);
     timer = null;
     observer.disconnect();
-    if (!enabled) return;
+    if (!enabled) {
+      oldFields = new WeakMap();
+      projectPage = location.pathname;
+      return;
+    }
     observer.observe(document.body, { childList:true, subtree:true, attributes:true,
       attributeFilter:['href','data-project-name','data-chat-id','data-conversation-id','aria-hidden','hidden'] });
     check();
   }
+  let revision = 0;
+  function ready() {
+    const current = ++revision;
+    chrome.runtime.sendMessage({type:'pet-ready'}).then(on => {
+      if (current === revision) listen(on);
+    }).catch(() => {});
+  }
   chrome.runtime.onMessage.addListener(message => {
-    if (message?.type === 'pet-project-rescan') listen(true);
-    if (message?.type === 'pet-project-off') listen(false);
+    if (!['pet-project-rescan','pet-project-off'].includes(message?.type)) return;
+    // A delayed initial reply must not restart an observer just turned off.
+    revision++;
+    listen(message.type === 'pet-project-rescan');
   });
-  chrome.runtime.sendMessage({type:'pet-ready'}).then(listen).catch(() => {});
+  ready();
   window.addEventListener('popstate',schedule);
-  window.addEventListener('pageshow',schedule);
+  window.addEventListener('pagehide',event => {
+    if (event.persisted) { revision++; listen(false); }
+  });
+  window.addEventListener('pageshow',event => event.persisted ? ready() : schedule());
 })();

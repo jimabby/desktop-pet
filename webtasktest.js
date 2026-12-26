@@ -461,7 +461,7 @@ assert.deepEqual(queued.messages.map(message => message.event), ['busy', 'done']
 async function checkChromeProject() {
   const content = readFileSync(require.resolve('./hooks/chrome/project.js'), 'utf8');
   const messages = [];
-  let mutate, runCheck, href = '/g/g-p-abcdef-test/project/';
+  let mutate, runCheck, receive, href = '/g/g-p-abcdef-test/project/';
   const field = {
     textContent: 'Street Scene',
     closest: selector => selector === 'a[href]' ? field : null,
@@ -476,7 +476,7 @@ async function checkChromeProject() {
       return selector.split(',').includes('header a[href^="/g/g-p-"][href$="/project/"]') ? [field] : [];
     } },
     chrome:{ i18n:{ getUILanguage:() => 'zh-CN' }, runtime:{
-      onMessage:{ addListener() {} },
+      onMessage:{ addListener(fn) { receive = fn; } },
       async sendMessage(message) {
         if (message.type === 'pet-project') messages.push(message);
         return true;
@@ -499,6 +499,13 @@ async function checkChromeProject() {
   runCheck();
   assert.match(messages[1].project,/^项目 #[0-9a-f]{8}$/);
   assert.doesNotMatch(JSON.stringify(messages), /abcdef|000000-other|g-p-/);
+  receive({type:'pet-project-off'});
+  href = '/g/g-p-abcdef-test/project/';
+  mutate('href');
+  runCheck();
+  assert.equal(messages.length,2);
+  receive({type:'pet-project-rescan'});
+  assert.equal(messages[2].project,'Street Scene');
 }
 checkChromeProject().then(() => {
   console.log('Web task tests passed (five simulated providers, automatic and manual status, local tracker, Chrome project changes).');

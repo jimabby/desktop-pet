@@ -9,6 +9,15 @@
       ['grok.com','grok'], ['gemini.google.com','gemini'], ['chat.deepseek.com','deepseek']
     ]);
     const patterns = [...sites.keys()].map(host => 'https://' + host + '/*');
+    // Also identify unsaved pages, such as a new-chat screen that later
+    // navigates to a saved conversation without loading a new document.
+    function provider(raw) {
+      if (typeof raw !== 'string') return;
+      try {
+        const url = new URL(raw);
+        if (url.protocol === 'https:' && !url.port && !url.username && !url.password) return sites.get(url.hostname);
+      } catch {}
+    }
     const uuid = '([a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})';
     const routes = {
       chatgpt: new RegExp('^/(?:g/g-[^/]+/)?(c/)' + uuid + '/?$', 'i'),
@@ -42,7 +51,7 @@
       if (token && value.includes(token)) return '';
       return /^(?:(?:项目|Project) #[0-9a-f]{8}|[\p{L}\p{N}][\p{L}\p{M}\p{N} ._+&()（）·'’-]{0,47})$/u.test(value) ? value : '';
     }
-    return { route, same, chat, projectName, patterns };
+    return { route, same, chat, projectName, patterns, provider };
   })();
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else globalThis.PetChats = api;

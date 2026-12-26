@@ -12,7 +12,16 @@
       <h1 id="heading">切回 AI 对话</h1>
     </header>
     <div id="status" role="status" aria-live="polite"></div>
-    <section id="report" hidden></section>
+    <fieldset id="sites" disabled aria-describedby="sitesHint">
+      <legend id="sitesLabel">允许识别的站点</legend>
+      <label><input type="checkbox" id="chatgpt" checked> ChatGPT <span id="chatgptState"></span></label>
+      <label><input type="checkbox" id="claude" checked> Claude <span id="claudeState"></span></label>
+      <label><input type="checkbox" id="grok" checked> Grok <span id="grokState"></span></label>
+      <label><input type="checkbox" id="gemini" checked> Gemini <span id="geminiState"></span></label>
+      <label><input type="checkbox" id="deepseek" checked> DeepSeek <span id="deepseekState"></span></label>
+      <small id="sitesHint">取消勾选即可停止该站点的项目识别，移除对应任务卡。保留原标签页。</small>
+      <small id="sitesError" role="alert"></small>
+    </fieldset>
     <small id="pending" hidden>有页面尚未报告项目。若加载完成后仍显示待刷新，请先保存草稿，再刷新对应的对话页。</small>
     <small id="focus" role="status"></small>
     <p id="intro">把同一项目的对话加入一个 Chrome 标签组，用项目名给组命名。桌宠会优先使用组名，其次识别网页明确标注的项目。两者都没有时，项目留空。</p>

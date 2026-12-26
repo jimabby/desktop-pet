@@ -10,8 +10,14 @@ async function test(language) {
   const heading = read('options.html').match(/<h1 id="heading">([^<]+)</)[1];
   fields.get('heading').textContent = heading;
   const form = {};
-  const report = [];
-  fields.get('report').append = row => report.push(row);
+  const providers = ['chatgpt','claude','grok','gemini','deepseek'];
+  const pause = async (site,off) => {
+    const field = fields.get(site);
+    field.checked = !off;
+    await field.onchange();
+    changed({['allow.' + site]:{newValue:!off}},'local');
+    await new Promise(resolve => setImmediate(resolve));
+  };
   let changed;
 
   const get = id => fields.get(id);
@@ -53,20 +59,39 @@ async function test(language) {
   const update = type => changed({status:{newValue:{count:1,named:0,sources:[['gemini',type]]}}},'session');
   update('pending');
   assert.equal(get('pending').hidden,false);
-  assert.deepEqual(report[3].value,['Gemini',ui('待刷新 1','refresh 1')]);
-  report.length = 0;
+  assert.equal(get('geminiState').textContent,ui('待刷新 1','refresh 1'));
   update('none');
   assert.equal(get('pending').hidden,true);
-  assert.deepEqual(report[3].value,['Gemini',ui('仅对话 1','chat only 1')]);
+  assert.equal(get('geminiState').textContent,ui('仅对话 1','chat only 1'));
   assert.ok(get('status').textContent.includes(ui('1 个对话','1 chat,')));
+  assert.ok(providers.every(site => get(site).checked));
+  assert.equal(get('sites').disabled,false);
+  get('port').value = 7889;
+  await pause('gemini',true);
+  assert.equal(get('port').value,7889);
+  assert.equal(prefs['allow.gemini'],false);
+  assert.equal(get('geminiState').textContent,ui('已暂停','Paused'));
+  update('pending');
+  assert.equal(get('pending').hidden,true);
+  assert.equal(get('geminiState').textContent,ui('已暂停','Paused'));
+  assert.equal(get('chatgpt').checked,true);
+  for (const site of providers.filter(site => site !== 'gemini')) await pause(site,true);
+  update('none');
+  assert.equal(get('status').textContent,ui('所有站点已暂停','All sites paused'));
   await get('disconnect').onclick();
   assert.equal(prefs.enabled,false);
   assert.equal(prefs.token,'');
   get('port').valueAsNumber = 7337;
   get('token').value = 'another-test-value';
   await form.onsubmit({ preventDefault() {} });
-  assert.deepEqual(prefs,{port:7337,token:'another-test-value',enabled:true});
+  assert.deepEqual(prefs,{port:7337,token:'another-test-value',enabled:true,
+    ...Object.fromEntries(providers.map(site => ['allow.' + site,false]))});
+  assert.ok(providers.every(site => !get(site).checked));
+  await pause('gemini',false);
+  update('auto');
+  assert.equal(get('geminiState').textContent,ui('网页项目 1','page 1'));
+  assert.equal(get('claude').checked,false);
   assert.equal(get('token').value,'');
-  console.log('PASS local file, invalid inputs, trusted storage, disconnect and manual pairing',language);
+  console.log('PASS local file, invalid inputs, trusted storage, site choices across disconnect and manual pairing',language);
 }
 (async () => { for (const lang of ['zh-CN','en']) await test(lang); })();

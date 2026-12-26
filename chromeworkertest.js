@@ -32,6 +32,7 @@ async function run() {
   const state = {}, prefs = { enabled:true, token }, calls = [];
   const find = id => tabs.find(tab => tab.id === id);
   let unavailable = false;
+  const pageMessages = [];
   const chrome = {
     storage: {
       local: {
@@ -51,7 +52,7 @@ async function run() {
     tabs:{
       onUpdated:event(), onCreated:event(), onRemoved:event(), onAttached:event(), onReplaced:event(),
       async query() { return structuredClone(tabs); },
-      async sendMessage() {},
+      async sendMessage(id,message) { pageMessages.push([id,message.type]); },
       async get(id) {
         if (unavailable || !find(id)) throw new Error('Tab unavailable');
         return { ...find(id) };
@@ -94,6 +95,14 @@ async function run() {
   const project = name => new Promise(resolve => chrome.runtime.onMessage.emit(
     { type:'pet-project', project:name, link:links[1] },
     { id:'test', frameId:0, tab:tabs[1], url:tabs[1].url }, resolve));
+  const ready = tab => new Promise(resolve => chrome.runtime.onMessage.emit(
+    {type:'pet-ready'}, {id:'test',frameId:0,tab,url:tab.url},resolve));
+  function allow(source, value) {
+    const key = 'allow.' + source;
+    if (value === undefined) delete prefs[key];
+    else prefs[key] = value;
+    chrome.storage.onChanged.emit({[key]:{newValue:value}},'local');
+  }
   let server, env;
   const waiting = () => vm.runInContext('bridge?.waiting', env);
   try {
@@ -155,6 +164,41 @@ async function run() {
     assert.equal(bridge.list()[1].project,'宅院');
     assert.equal(await jump(beforeRestart),false);
     assert.deepEqual(calls,[]);
+
+    // Pausing a site stops both its chat and its SPA landing page. A stale
+    // report or tab navigation must not revive it or another site's binding.
+    const [kept,paused] = bridge.list();
+    pageMessages.length = 0;
+    allow('claude',false);
+    assert.equal(await ready(tabs[1]),false);
+    assert.equal(await ready(tabs[7]),false);
+    assert.equal(await ready(tabs[0]),true);
+    assert.equal(await project('Late private label'),false);
+    chrome.tabs.onUpdated.emit(tabs[1].id,{status:'complete'},tabs[1]);
+    await until(() => state.status?.count === 5,'Claude withdrawn');
+    assert.ok(!state.names?.[11]);
+    assert.ok(!bridge.list().some(r => r.source === 'claude'));
+    assert.ok(!JSON.stringify(state).includes('Late private label'));
+    assert.deepEqual(pageMessages.filter(([id]) => [11,30,31].includes(id)),
+      [[11,'pet-project-off'],[31,'pet-project-off']]);
+    assert.equal(await jump(paused),false);
+    assert.equal(await jump(kept),true);
+    assert.deepEqual(calls.splice(0),[['tab',10],['window',20]]);
+    // A worker restart respects the local opt-out, even with open chats.
+    vm.runInContext('bridge.stop(); bridge = null',env);
+    env = startWorker();
+    await until(() => state.status?.count === 5 && waiting(),'Pause survives worker restart');
+    assert.equal(await ready(tabs[1]),false);
+    allow('claude',undefined);
+    await until(() => state.status?.count === 6 && waiting(),'Resume site');
+    assert.equal(await ready(tabs[1]),true);
+    assert.equal(bridge.list()[1].project,'');
+    assert.ok(pageMessages.some(([id,type]) => id === 11 && type === 'pet-project-rescan'));
+    assert.ok(await project('Fresh'));
+    await until(() => bridge.list()[1]?.project === 'Fresh','Site receives fresh project');
+    assert.equal(await jump(paused),false);
+    assert.equal(await jump(bridge.list()[1]),true);
+    assert.deepEqual(calls.splice(0),[['tab',11],['window',21]]);
 
     // Close and recreate the exact same URL and tab ID before the next sync.
     // The old click must not follow the replacement into its new window.
@@ -218,6 +262,14 @@ async function run() {
     assert.deepEqual(calls,[]);
     assert.equal(await jump(bridge.list()[0]),true);
     assert.deepEqual(calls.splice(0), [['tab',12],['window',42]]);
+    const last = bridge.list()[0];
+    for (const site of ['chatgpt','claude','gemini','deepseek','grok']) allow(site,false);
+    await until(() => state.status?.count === 0 && !waiting(), 'All sites paused');
+    assert.equal(bridge.list().length,0);
+    assert.equal(await jump(last),false);
+    allow('grok',true);
+    await until(() => state.status?.count === 1 && waiting(), 'Grok only');
+    assert.equal(await jump(last),false);
     prefs.enabled = false;
     chrome.storage.onChanged.emit({enabled:{}},'local');
     await vm.runInContext('configured',env);

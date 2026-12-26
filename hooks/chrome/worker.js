@@ -1,13 +1,26 @@
 'use strict';
 
 importScripts('routes.js');
-const { route, same, chat, projectName, patterns } = globalThis.PetChats;
+const { route, same, chat, projectName, patterns, provider } = globalThis.PetChats;
+const sites = [...new Set(patterns.map(provider))];
+const siteKeys = sites.map(site => 'allow.' + site);
 const session = chrome.storage.session;
 const local = chrome.storage.local;
 let bridge;
 
 // Never expose the token to the scripts that identify a project's name.
 let configured = local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+
+// Stop existing observers, including those on a provider's new-chat screen.
+// Never scan the document or read a group title to disable a provider.
+async function stopObservers(url) {
+  if (!url.length) return;
+  for (const tab of await chrome.tabs.query({url})) {
+    if (!tab.incognito && !bridge?.allows(tab.url)) {
+      chrome.tabs.sendMessage(tab.id,{type:'pet-project-off'},{frameId:0}).catch(() => {});
+    }
+  }
+}
 
 async function request(connection, path, body, controller = new AbortController()) {
   const timeout = setTimeout(() => controller.abort(), body ? 4000 : 24000);
@@ -25,7 +38,7 @@ async function request(connection, path, body, controller = new AbortController(
 }
 
 class Bridge {
-  constructor(port, token, state) {
+  constructor(port, token, state, prefs) {
     this.port = port;
     this.token = token;
     this.client = state.client;
@@ -38,6 +51,42 @@ class Bridge {
     // top frame proves that the page's project labels have been checked.
     this.checked = new Map();
     this.revision = 0;
+    this.allowed = new Set(sites.filter(site => prefs['allow.' + site] !== false));
+    this.applySelection();
+  }
+
+  allows(url) {
+    return this.allowed.has(provider(url));
+  }
+
+  applySelection() {
+    this.urls = patterns.filter(url => this.allows(url));
+    for (const map of [this.sent, this.checked]) {
+      for (const [id, identity] of map) if (!this.allowed.has(identity.source)) map.delete(id);
+    }
+    let changed = false;
+    for (const [id, identity] of Object.entries(this.names)) {
+      if (!this.allows(identity.link)) { delete this.names[id]; changed = true; }
+    }
+    if (changed) this.saveNames();
+    this.rescan = true;
+  }
+
+  changeSites(changes) {
+    // Invalidate any pending label reads, even on a quick off/on cycle.
+    this.allowed = new Set(this.allowed);
+    for (const site of sites) {
+      const change = changes['allow.' + site];
+      if (!change) continue;
+      if (change.newValue === false) this.allowed.delete(site);
+      else this.allowed.add(site);
+    }
+    // Drop only the disabled bindings before another click or late message.
+    this.applySelection();
+    this.statusKey = null;
+    session.remove(['status','lastFocus']).catch(() => {});
+    this.refresh(0);
+    stopObservers(patterns.filter(url => changes['allow.' + provider(url)]?.newValue === false)).catch(() => {});
   }
 
   stop() {
@@ -71,11 +120,13 @@ class Bridge {
   async setProject(message, sender) {
     if (sender.id !== chrome.runtime.id || sender.frameId !== 0 ||
         (sender.documentLifecycle && sender.documentLifecycle !== 'active')) return false;
+    const selection = this.allowed;
+    if (!this.allows(sender.url)) return false;
     const identity = chat(sender.tab);
     if (!identity || !same(identity, route(sender.url)) || message.link !== identity.link) return false;
     const id = sender.tab.id;
     const fresh = await chrome.tabs.get(id);
-    if (bridge !== this || !same(identity, chat(fresh))) return false;
+    if (bridge !== this || selection !== this.allowed || !same(identity, chat(fresh))) return false;
     if (!same(this.checked.get(id), identity)) {
       this.checked.set(id,identity);
       this.refresh();
@@ -105,12 +156,13 @@ class Bridge {
     const revision = this.revision;
     try {
       // Matching host permissions suffice. Do not request global tabs access.
-      const tabs = await chrome.tabs.query({ url: patterns });
+      const tabs = this.urls.length ? await chrome.tabs.query({url:this.urls}) : [];
+      if (bridge !== this || revision !== this.revision) return;
       const found = new Map();
       const groups = new Map();
       for (const tab of tabs) {
         const identity = chat(tab);
-        if (!identity || found.size >= 128) continue;
+        if (!identity || !this.allowed.has(identity.source) || found.size >= 128) continue;
         // Bind clicks to this observed route, including private project
         // scope. Only the random revision leaves the extension.
         const old = this.sent.get(tab.id);
@@ -135,6 +187,7 @@ class Bridge {
       for (const tab of tabs) {
         const identity = found.get(tab.id);
         if (!identity) continue;
+        if (bridge !== this || revision !== this.revision) return;
         if (this.rescan) {
           chrome.tabs.sendMessage(tab.id, { type: 'pet-project-rescan' }, { frameId: 0 }).catch(() => {});
         }
@@ -143,8 +196,8 @@ class Bridge {
         rows.push({ tab: tab.id, binding:identity.binding, source: identity.source, link: identity.link, project,
           projectSource: group ? 'group' : project ? 'auto' : 'none' });
       }
-      this.rescan = false;
       if (bridge !== this || revision !== this.revision) return;
+      this.rescan = false;
       if (!rows.length && this.waiting) {
         // This cancellation is intentional. Do not re-arm the heartbeat
         // while the empty snapshot is being acknowledged.
@@ -215,7 +268,7 @@ class Bridge {
         if (bridge !== this) return;
         await request(this, 'ack', { id: command.id, ok }, controller);
         const source = route(command.link)?.source;
-        if (source) await session.set({ lastFocus:{ source,ok,at:Date.now() } });
+        if (bridge === this && this.allowed.has(source)) await session.set({ lastFocus:{ source,ok,at:Date.now() } });
         delay = 120;
       } else {
         // An empty result is the heartbeat. Throttle a broken early responder.
@@ -237,18 +290,15 @@ async function configure() {
   bridge = null;
   previous?.stop();
   await session.remove(['status','lastFocus']);
-  const { enabled, port, token, pairingId } = await local.get(['enabled', 'port', 'token', 'pairingId']);
+  const prefs = await local.get(['enabled', 'port', 'token', 'pairingId', ...siteKeys]);
+  const { enabled, port, token, pairingId } = prefs;
   const valid = enabled === true && Number.isInteger(port) && port > 0 && port <= 65535 &&
     typeof token === 'string' && /^[!-~]{1,512}$/.test(token);
   if (previous?.hadTabs && (!valid || previous.port !== port || previous.token !== token)) {
     await request(previous, 'sync', { tabs: [] }).catch(() => {});
   }
   if (!valid) {
-    if (previous) {
-      for (const tab of await chrome.tabs.query({url:patterns})) {
-        if (!tab.incognito) chrome.tabs.sendMessage(tab.id,{type:'pet-project-off'},{frameId:0}).catch(() => {});
-      }
-    }
+    if (previous) await stopObservers(patterns).catch(() => {});
     await session.remove(['names','hadTabs','lastFocus','client']);
     await local.remove('pairingId');
     return;
@@ -263,8 +313,9 @@ async function configure() {
   if (client !== pairingId) await local.set({ pairingId:client });
   if (client !== state.client) await session.set({ client });
   state.client = client;
-  bridge = new Bridge(port, token, state);
+  bridge = new Bridge(port, token, state, prefs);
   bridge.refresh(0);
+  stopObservers(patterns.filter(url => !bridge.allows(url))).catch(() => {});
 }
 
 function reload() {
@@ -272,12 +323,17 @@ function reload() {
 }
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && ['enabled','port','token'].some(key => key in changes)) reload();
+  if (area !== 'local') return;
+  if (['enabled','port','token'].some(key => key in changes)) reload();
+  else if (siteKeys.some(key => key in changes)) {
+    if (bridge) bridge.changeSites(changes);
+    else reload();
+  }
 });
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message?.type === 'pet-ready') {
     configured.then(() => reply(!!bridge && sender.id === chrome.runtime.id &&
-      !sender.tab?.incognito && sender.frameId === 0), () => reply(false));
+      !sender.tab?.incognito && sender.frameId === 0 && bridge.allows(sender.url)), () => reply(false));
     return true;
   }
   if (message?.type !== 'pet-project') return;
@@ -286,6 +342,13 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 });
 chrome.tabs.onUpdated.addListener((id, change, tab) => {
   if (!bridge || tab.incognito) return;
+  if (!bridge.allows(tab.url)) {
+    if (bridge.sent.has(id) || bridge.names[id] || bridge.checked.has(id)) {
+      bridge.forget(id);
+      bridge.refresh();
+    }
+    return;
+  }
   if (change.status === 'loading' && bridge.checked.delete(id)) bridge.refresh();
   if ('url' in change || change.status === 'complete') {
     if (route(tab.url)) chrome.tabs.sendMessage(id,{ type:'pet-project-rescan' },{frameId:0}).catch(() => {});
@@ -304,7 +367,7 @@ function removed(id) {
     bridge.refresh();
   }
 }
-chrome.tabs.onCreated.addListener(tab => { if (chat(tab)) bridge?.refresh(); });
+chrome.tabs.onCreated.addListener(tab => { if (bridge?.allows(tab.url) && chat(tab)) bridge.refresh(); });
 chrome.tabs.onRemoved.addListener(removed);
 chrome.tabs.onReplaced.addListener((_newId, oldId) => { removed(oldId); bridge?.refresh(); });
 chrome.tabs.onAttached.addListener(() => bridge?.refresh());
