@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 async function test(language) {
   const read = file => fs.readFileSync(__dirname + '/hooks/chrome/' + file, 'utf8');
   const fields = new Map([...read('options.html').matchAll(/ id="([^"]+)"/g)]
-    .map(([,id]) => [id,{ replaceChildren() {}, textContent:'', value:'' }]));
+    .map(([,id]) => [id,{ children:[], replaceChildren(){this.children=[];}, append(x){ this.children.push(x); }, textContent:'', value:'' }]));
   const heading = read('options.html').match(/<h1 id="heading">([^<]+)</)[1];
   fields.get('heading').textContent = heading;
   const form = {};
@@ -27,7 +27,11 @@ async function test(language) {
   const get = id => fields.get(id);
   const actions = [];
   const prefs = {};
-  const chrome = { runtime:{async sendMessage(m){ assert.equal(m.type,'pet-check-sites'); return true; }}, i18n:{getUILanguage:() => language}, storage:{
+  const chrome = { runtime:{async sendMessage(m){
+    if (m.type==='pet-chat-list') return [{source:'gemini',type:'group',suffix:'19abcd',project:'北街',ticket:'example'}];
+    if (m.type==='pet-chat-focus') { assert.equal(m.ticket,'example'); return true; }
+    assert.equal(m.type,'pet-check-sites'); return true;
+  }}, i18n:{getUILanguage:() => language}, storage:{
     local:{
       async get() { return prefs; },
       async setAccessLevel({accessLevel}) { actions.push(accessLevel); },
@@ -76,10 +80,20 @@ async function test(language) {
   assert.ok(get('status').textContent.includes(ui('1 个对话','1 chat,')));
   assert.ok(providers.every(site => get(site).checked));
   assert.equal(get('sites').disabled,false);
+  assert.equal(get('chatList').children.length,0);
+  get('chats').open=true;
+  await get('chats').ontoggle();
+  const card = get('chatList').children[0];
+  assert.equal(card.value[0].textContent,'北街');
+  assert.ok(card.value[1].includes('Gemini') && card.value[1].includes('#19abcd'));
+  await card.onclick();
+  assert.ok(get('chatHint').textContent.includes(ui('切回原标签','original tab')));
   get('port').value = 7889;
   await pause('gemini',true);
   assert.equal(get('port').value,7889);
   assert.equal(prefs['allow.gemini'],false);
+  assert.equal(get('chats').open,false);
+  assert.equal(get('chatList').children.length,0);
   assert.equal(get('geminiState').textContent,ui('已暂停','Paused'));
   update('pending');
   assert.equal(get('pending').hidden,true);

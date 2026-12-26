@@ -219,6 +219,36 @@ async function run() {
     assert.equal(rows[0].project,'同名项目');
     assert.equal(rows[0].project,rows[5].project);
     assert.notEqual(rows[0].key,rows[5].key);
+    const popup = (m,fields={}) => new Promise(resolve => chrome.runtime.onMessage.emit(m,
+      {id:'test',url:chrome.runtime.getURL('options.html'),frameId:0,...fields},resolve));
+    const cards = {type:'pet-chat-list'};
+    for (const sender of [{id:'other'},{frameId:1},{tab:{incognito:true}},{url:tabs[1].url}]) {
+      assert.equal(await popup(cards,sender),false);
+    }
+    const previews = await popup(cards);
+    assert.equal(previews.length,6);
+    assert.ok(!/https:|private|同名项目/.test(JSON.stringify(state.status)));
+    assert.ok(!/https:|private|abcdef-private|binding/.test(JSON.stringify(previews)));
+    const pick = row => popup({type:'pet-chat-focus',ticket:row.ticket});
+    assert.equal(await popup({type:'pet-chat-focus',link:tabs[0].url,tab:10}),false);
+    for (const [i,card] of previews.entries()) {
+      assert.equal(card.suffix,links[i].slice(-6));
+      assert.ok(card.ticket);
+      assert.equal(await pick(card),true);
+      assert.deepEqual(calls.splice(0), [['tab',10+i],['window',20+i]]);
+    }
+    assert.equal(previews[0].project,previews[5].project);
+    assert.notEqual(previews[0].ticket,previews[5].ticket);
+    // A group change while the panel is open must not switch to a stale entry.
+    tabs[0].groupId = -1;
+    assert.equal(await pick(previews[0]),false);
+    assert.deepEqual(calls,[]);
+    tabs[0].groupId = 8;
+    const oldURL = tabs[5].url;
+    tabs[5].url = tabs[1].url;
+    assert.equal(await pick(previews[5]),false);
+    assert.deepEqual(calls,[]);
+    tabs[5].url = oldURL;
     for (const [i,row] of rows.entries()) {
       assert.equal(await jump(row),true,row.source);
       assert.deepEqual(calls.splice(0), [['tab',10+i],['window',20+i]]);
@@ -250,13 +280,16 @@ async function run() {
     assert.equal(bridge.list().length,6);
     assert.equal(bridge.list()[1].project,'宅院');
     assert.equal(await jump(beforeRestart),false);
+    assert.equal(await pick(previews[2]),false);
     assert.deepEqual(calls,[]);
 
     // Pausing a site stops both its chat and its SPA landing page. A stale
     // report or tab navigation must not revive it or another site's binding.
     const [kept,paused] = bridge.list();
     pageMessages.length = 0;
+    const priorClaude = (await popup(cards)).find(row=>row.source==='claude');
     allow('claude',false);
+    assert.equal(await pick(priorClaude),false);
     assert.equal(await ready(tabs[1]),false);
     assert.equal(await ready(tabs[7]),false);
     assert.equal(await ready(tabs[0]),true);

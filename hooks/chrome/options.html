@@ -12,6 +12,11 @@
       <h1 id="heading">切回 AI 对话</h1>
     </header>
     <div id="status" role="status" aria-live="polite"></div>
+    <details id="chats" hidden>
+      <summary id="chatsLabel">查看项目并切回对话</summary>
+      <div id="chatList"></div>
+      <small id="chatHint" role="status"></small>
+    </details>
     <fieldset id="sites" disabled aria-describedby="sitesHint">
       <legend id="sitesLabel">允许识别的站点</legend>
       <label><input type="checkbox" id="chatgpt" aria-label="ChatGPT" aria-describedby="chatgptState" checked> ChatGPT <span id="chatgptState"></span></label>

@@ -46,6 +46,7 @@ class Bridge {
     this.hadTabs = !!state.hadTabs;
     this.probed = false;
     this.sent = new Map();
+    this.listVersion = crypto.randomUUID();
     // Keep tab IDs only in memory for closing or navigating away from
     // landing pages. Never send a login, settings or new-chat URL to the pet.
     this.landing = new Map();
@@ -113,6 +114,7 @@ class Bridge {
     this.reads.delete(tabId);
     this.landing.delete(tabId);
     this.sent.delete(tabId);
+    this.listVersion = crypto.randomUUID();
     this.checked.delete(tabId);
     if (this.names[tabId]) {
       delete this.names[tabId];
@@ -250,6 +252,13 @@ class Bridge {
         if (this.rescan || !same(this.sent.get(tab.id),identity)) scans.push(tab.id);
         const group = await groups.get(tab.groupId);
         const project = group || this.names[tab.id]?.project || '';
+        // A display action expires when its tab or project changes, even
+        // when the number of chats from this provider stays the same.
+        const previous = this.sent.get(tab.id);
+        identity.groupId = tab.groupId;
+        identity.project = project;
+        identity.ticket = previous?.binding === identity.binding && previous.groupId === tab.groupId &&
+          previous.project === project ? previous.ticket : crypto.randomUUID();
         rows.push({ tab: tab.id, binding:identity.binding, source: identity.source, link: identity.link, project,
           projectSource: group ? 'group' : project ? 'auto' : 'none' });
       }
@@ -272,6 +281,8 @@ class Bridge {
         await session.set({ hadTabs: this.hadTabs });
       }
       if (revision !== this.revision || bridge !== this) return;
+      if (found.size !== this.sent.size || [...found].some(([id,row]) => this.sent.get(id)?.ticket !== row.ticket))
+        this.listVersion = crypto.randomUUID();
       this.sent = found;
       this.landing = landing;
       this.rescan = false;
@@ -283,11 +294,12 @@ class Bridge {
           if (!same(this.checked.get(tab),found.get(tab))) type = 'pending';
           else if (/^(项目|Project) #[0-9a-f]{8}$/.test(project)) type = 'code';
         }
+        found.get(tab).type = type;
         return [source,type];
       });
       const named = sources.filter(([,type]) => type === 'group' || type === 'auto').length;
       const openSites = [...new Set([...landing.values()].map(item => item.source))];
-      this.status({ count: rows.length, named, sources, openSites });
+      this.status({ count: rows.length, named, sources, openSites, listVersion:this.listVersion });
       if (rows.length && !this.waiting) void this.wait();
     } catch {
       this.status({ error: true });
@@ -298,14 +310,45 @@ class Bridge {
     }
   }
 
+  // Opt-in popup view. Never send URLs, raw tab IDs or page text. Group
+  // titles and random tickets live in this worker, not in the status report.
+  cards() {
+    return [...this.sent.values()].map(({source, link, ticket, project, type}) => ({
+      source, suffix:link.slice(-6), ticket, type, project:type === 'pending' ? '' : project
+    }));
+  }
+
+  async returnToCard(ticket) {
+    if (typeof ticket !== 'string') return false;
+    for (const [tab,row] of this.sent) {
+      if (row.ticket !== ticket) continue;
+      const ok = await this.focus({tab, link:row.link, binding:row.binding, ticket});
+      if (bridge === this && this.allowed.has(row.source)) {
+        await session.set({lastFocus:{source:row.source,ok,at:Date.now()}});
+        if (!ok) this.refresh(0);
+      }
+      return ok;
+    }
+    return false;
+  }
+
   async focus(command) {
     const { tab, link, binding } = command;
     const original = this.sent.get(tab);
-    const current = () => bridge === this && this.sent.get(tab)?.binding === binding;
+    const current = () => bridge === this && this.sent.get(tab)?.binding === binding &&
+      (!command.ticket || this.sent.get(tab)?.ticket === command.ticket);
     if (!original || original.link !== link || !current()) return false;
     try {
       const target = await chrome.tabs.get(tab);
       if (!current() || !same(original, chat(target))) return false;
+      if (command.ticket) {
+        if (target.groupId !== original.groupId) return false;
+        const group = target.groupId >= 0
+          ? projectName((await chrome.tabGroups.get(target.groupId)).title, this.token) : '';
+        if (!current() || (group || this.names[tab]?.project || '') !== original.project) return false;
+        const fresh = await chrome.tabs.get(tab);
+        if (!current() || fresh.groupId !== original.groupId || !same(original,chat(fresh))) return false;
+      }
       // Never navigate, open a new URL, submit input or match by tab title.
       const active = await chrome.tabs.update(tab, { active: true });
       if (!current() || !same(original, chat(active)) || active.id !== tab) return false;
@@ -391,6 +434,14 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
 });
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (message?.type === 'pet-chat-list' || message?.type === 'pet-chat-focus') {
+    configured.then(() => {
+      if (!bridge || sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('options.html') ||
+          sender.tab?.incognito || (sender.frameId != null && sender.frameId !== 0)) return false;
+      return message.type === 'pet-chat-list' ? bridge.cards() : bridge.returnToCard(message.ticket);
+    }).then(reply, () => reply(false));
+    return true;
+  }
   if (message?.type === 'pet-check-sites') {
     // Only the popup/options page, never content scripts or a website.
     configured.then(() => {

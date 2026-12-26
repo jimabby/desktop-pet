@@ -7,6 +7,7 @@ if (!zh) {
   const english = {
     heading: 'Return to an AI chat',
     sitesLabel: 'Sites to include',
+    chatsLabel: 'View projects and return to a chat',
     sitesHint: 'Uncheck a site to stop project detection and remove its task cards. Your tabs stay open.',
     pending: 'A page has not confirmed its project. Check again or name the Chrome tab group. Reloading may lose an anonymous chat.',
     landing: 'Site open, but the link does not identify a chat. Open a conversation with its own URL. Home and sign-in pages do not create task cards.',
@@ -31,6 +32,49 @@ function focused(target) {
       ? label(' 已切回原标签', ' returned to original tab')
       : label(' 未能确认切换，请刷新', ' could not confirm switch'));
 }
+// Only show project labels after the user opens the disclosure. Discard
+// replies if the page is hidden, a site is paused, or a later scan wins.
+const chats = el('chats'), list = el('chatList'), hint = el('chatHint');
+let listRequest = 0;
+async function renderChats() {
+  const request = ++listRequest;
+  list.replaceChildren();
+  hint.textContent = '';
+  if (!enabled || chats.hidden || !chats.open) return;
+  let cards;
+  try { cards = await chrome.runtime.sendMessage({type:'pet-chat-list'}); } catch {}
+  if (request !== listRequest || !chats.open || chats.hidden) return;
+  if (!Array.isArray(cards) || !cards.length) {
+    hint.textContent = label('列表更新中，请重新检查。','Updating. Check again in a moment.');
+    return;
+  }
+  const origins = {group:label('标签组','Group'), auto:label('网页项目','Page'),
+    code:label('项目代号','Code'), pending:label('待确认','Pending'), none:label('仅对话','Chat only')};
+  for (const row of cards) {
+    if (!sites.includes(row.source) || !el(row.source).checked) continue;
+    const button = document.createElement('button');
+    button.type = 'button';
+    const project = document.createElement('strong');
+    project.textContent = row.project || names[row.source];
+    const detail = document.createElement('small');
+    detail.textContent = (row.project ? names[row.source] + ' · ' : '') + origins[row.type] + ' · #' + row.suffix;
+    const action = document.createElement('span');
+    action.textContent = label('回原标签','Return');
+    button.append(project,detail,action);
+    button.onclick = async () => {
+      if (request !== listRequest || button.disabled || !el(row.source).checked) return;
+      button.disabled = true;
+      let ok = false;
+      try { ok = await chrome.runtime.sendMessage({type:'pet-chat-focus',ticket:row.ticket}); } catch {}
+      if (request !== listRequest) return;
+      if (!ok) hint.textContent = label('对话或项目已变化，请重新检查。','Chat or project changed. Check again.');
+      else { button.disabled = false; hint.textContent = label('已切回原标签。','Returned to original tab.'); }
+    };
+    list.append(button);
+  }
+}
+chats.ontoggle = renderChats;
+document.addEventListener?.('visibilitychange', () => { if (document.hidden) { chats.open = false; void renderChats(); } });
 let enabled = false;
 function status(state) {
   const on = enabled && !state;
@@ -42,6 +86,9 @@ function status(state) {
     else text = label('已连接 · ' + state.count + ' 个对话，' + state.named + ' 个有项目名',
       'Connected · ' + state.count + (state.count === 1 ? ' chat, ' : ' chats, ') + state.named + ' with a project');
   }
+  chats.hidden = !enabled || !state?.count || !!state.error;
+  if (chats.hidden) chats.open = false;
+  void renderChats();
   el('check').hidden = !enabled || !sites.some(site => el(site).checked);
   if (el('check').hidden) el('checkResult').textContent = '';
   el('landing').hidden = true;
@@ -71,6 +118,7 @@ el('check').onclick = async () => {
   el('check').disabled = true;
   let ok = false;
   try { ok = await chrome.runtime.sendMessage({type:'pet-check-sites'}); } catch {}
+  if (ok) void renderChats();
   el('checkResult').textContent = !enabled ? '' : ok
     ? label('已请求检查，标签页不会刷新。','Check requested. Your tabs will not reload.')
     : label('无法检查，请确认已连接。','Check unavailable. Verify your connection.');
@@ -91,6 +139,7 @@ for (const site of sites) {
   const input = el(site);
   input.onchange = async () => {
     const include = input.checked;
+    if (!include) { chats.open = false; void renderChats(); }
     input.disabled = true;
     el('sitesError').textContent = '';
     try {
