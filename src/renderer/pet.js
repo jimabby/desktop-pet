@@ -79,11 +79,12 @@ function formatDuration(ms) {
 }
 
 // Known AI sources get their own tint; anything else falls back to default.
-const KNOWN_SOURCES = ['claude', 'chatgpt', 'gemini', 'deepseek', 'copilot', 'cursor', 'ollama'];
+const KNOWN_SOURCES = ['claude', 'chatgpt', 'gemini', 'grok', 'deepseek', 'copilot', 'cursor', 'ollama'];
 const SOURCE_LABELS = {
   claude: 'C',
   chatgpt: 'GPT',
   gemini: 'Gem',
+  grok: 'Gr',
   deepseek: 'D',
   copilot: 'Co',
   cursor: 'Cur',
@@ -661,7 +662,9 @@ function renderBadges() {
   }
 
   aiBadges.classList.remove('hidden');
-  [...activeSourceCounts()].slice(0, 4).forEach(([source, { displayName, count }]) => {
+  const active = [...activeSourceCounts()];
+  aiBadges.classList.toggle('many', active.length >= 5);
+  active.slice(0, 5).forEach(([source, { displayName, count }]) => {
     const badge = document.createElement('span');
     badge.className = `ai-badge source-${source}`;
     const label = Object.hasOwn(SOURCE_LABELS, source) ? SOURCE_LABELS[source] : displayName.slice(0, 3);
@@ -670,6 +673,13 @@ function renderBadges() {
     if (count > 1) badge.title += petZh ? ` · ${count} 个会话` : ` — ${count} sessions`;
     aiBadges.appendChild(badge);
   });
+  if (active.length > 5) {
+    const rest = document.createElement('span');
+    rest.className = 'ai-badge';
+    rest.textContent = '+' + (active.length - 5);
+    rest.title = active.slice(5).map(([, item]) => item.displayName).join(' · ');
+    aiBadges.appendChild(rest);
+  }
 }
 
 function removeActiveAi(key) {

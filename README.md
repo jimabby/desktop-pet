@@ -455,7 +455,7 @@ when a terminal tab cannot be identified, or `PET_OPEN_URL` for an explicit
 supported destination. Don't include credentials in URLs. The default
 `Cmd/Ctrl+Alt+Shift+J` shortcut handles the newest waiting prompt.
 
-### ChatGPT, Claude and Gemini in a browser
+### ChatGPT, Claude, Grok, Gemini and DeepSeek in a browser
 
 1. In a trusted userscript manager, review and add
    [hooks/pet-userscript.user.js](hooks/pet-userscript.user.js).
@@ -467,9 +467,13 @@ The script watches for streaming controls and sends status, an alias or a
 short label, and the canonical conversation URL to your pet. It excludes page
 titles, message content, query strings and fragments. Drafts have no return
 link. A saved chat opens in the default browser, possibly in a new tab.
-UI changes on the sites can affect detection.
+UI changes on the sites can affect detection. Use the script menu to mark a
+turn as running or finished when automatic detection misses the stop button.
+Open the task panel to filter by project. Each provider has its own badge and
+name. A short conversation ID helps distinguish saved tabs for the same project.
+When upgrading, keep your port and token locally and replace the previous script.
 
-### Anything else (DeepSeek, APIs, CLIs)
+### Anything else (APIs, CLIs and custom tools)
 
 Trigger the same endpoint from wherever you can:
 

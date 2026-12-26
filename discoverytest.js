@@ -14,7 +14,76 @@ const fakeIO = {
   }
 };
 
+async function testProvidersAndProjects() {
+  const providers = [['ChatGPT', 'chatgpt'], ['Claude', 'claude'], ['Gemini', 'gemini'],
+    ['Grok', 'grok'], ['DeepSeek', 'deepseek']];
+  const ps = providers.map(([app], i) => {
+    assert(isKnownApp(app));
+    assert(!isKnownApp(app + ' Helper'));
+    return (100 + i) + ' 1 ?? /Applications/' + app + '.app/Contents/MacOS/' + (i === 3 ? 'Electron' : app);
+  });
+  ps.push(
+    '110 1 ?? /Applications/Grok.app/Contents/MacOS/Grok',
+    '111 1 ?? /Applications/DeepSeek.app/Contents/MacOS/DeepSeek Helper',
+    '112 1 ?? /Applications/Unknown.app/Contents/MacOS/DeepSeek',
+    '113 1 ?? /private/bin/grok',
+    '114 1 ?? /private/bin/deepseek',
+    '120 1 ?? /Applications/Warp.app/Contents/MacOS/Warp',
+    '121 120 ttys101 /private/bin/grok',
+    '122 120 ttys102 /private/bin/grok',
+    '123 120 ttys103 /private/bin/deepseek',
+    '124 120 ttys104 /private/bin/deepseek --key=never-print-this',
+    '125 120 ttys105 /private/bin/grok-helper'
+  );
+  const directoryChecks = [], commands = [];
+  const rows = await discover({
+    platform: 'darwin', uid: 501,
+    async runFile(file, args) {
+      commands.push([file, args]);
+      if (file === '/bin/ps') return ps.join('\n');
+      return 'p121\0\nfcwd\0n/Users/private/Street/src\0\n' +
+        'p122\0\nfcwd\0n/Users/private/Pet/scripts\0\n' +
+        'p123\0\nfcwd\0n/Users/private/Pet/hooks\0\n';
+    },
+    io: {
+      async lstat(path) {
+        directoryChecks.push(path);
+        if (['/Users/private/Street/.git', '/Users/private/Pet/.git'].includes(path)) return marker;
+        return missing();
+      }
+    }
+  });
+  assert.deepEqual(commands, [
+    ['/bin/ps', ['-x','-ww','-U','501','-o','pid=,ppid=,tty=,comm=']],
+    ['/usr/sbin/lsof', ['-nP','-a','-u','501','-p','121,122,123','-d','cwd','-F0pfn']]
+  ], 'only executable names and matching CLI working directories may be requested');
+  assert(directoryChecks.length > 0 && directoryChecks.every(path => path.endsWith('/.git')));
+  assert.deepEqual(rows.slice(0, providers.length).map(r => [r.app, r.source]), providers);
+  assert.deepEqual(rows.slice(providers.length).map(r => [r.source, r.project, r.session, r.link]), [
+    ['grok', 'Street', 'ttys101', 'pet-focus://app/WarpTerminal'],
+    ['grok', 'Pet', 'ttys102', 'pet-focus://app/WarpTerminal'],
+    ['deepseek', 'Pet', 'ttys103', 'pet-focus://app/WarpTerminal']
+  ]);
+  assert.doesNotMatch(JSON.stringify(rows), /private|Applications|Users|never-print-this|scripts|hooks|\.git/);
+
+  const lookups = [];
+  const linux = await discover({
+    platform:'linux', uid:1000,
+    runFile: async () => '201 1 ? grok\n202 1 pts/8 grok\n203 1 tty2 deepseek\n204 1 ? deepseek',
+    io: {...fakeIO, async readlink(path) {
+      lookups.push(path);
+      return '/private/repo/sub/src';
+    }}
+  });
+  assert.deepEqual(lookups, ['/proc/202/cwd', '/proc/203/cwd']);
+  assert.deepEqual(linux.map(r => [r.source, r.project, r.session, r.link, r.app]), [
+    ['grok', 'sub', 'pts/8', '', ''], ['deepseek', 'sub', 'tty2', '', '']
+  ]);
+  assert.doesNotMatch(JSON.stringify(linux), /private|repo|src|proc/);
+}
+
 async function runTests() {
+  await testProvidersAndProjects();
   assert.ok(isKnownApp('Claude') && isKnownApp('ChatGPT'));
   for (const app of ['Claude Helper', 'claude', 'Terminal', '/bin/sh', 'constructor', '__proto__', '-a']) {
     assert.equal(isKnownApp(app), false);

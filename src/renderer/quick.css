@@ -61,3 +61,15 @@ nav button[aria-pressed="true"] { color:#154b3c; background:#d4ebdf }
   nav, #find { margin-top:3px; padding-top:3px }
   .empty { margin:8px 5px }
 }
+
+#projectFilter { font: inherit; font-size: 12px; margin: 7px 10px 0; border: 1px solid #c8ddd0;
+  color: #185c4a; background: #edf6ef; border-radius: 8px; padding: 5px 8px; min-width: 0; text-overflow: ellipsis }
+#projectFilter:focus-visible { outline: 2px solid #337d67 }
+.icon[data-ai] { font-size: 10px; color: #fff; letter-spacing: -.2px; flex-shrink: 0 }
+.icon[data-ai="chatgpt"] { background:#08785d }
+.icon[data-ai="claude"] { background:#ac5030 }
+.icon[data-ai="grok"] { background:#273047 }
+.icon[data-ai="gemini"] { background:#265bc0 }
+.icon[data-ai="deepseek"] { background:#6844bc }
+.switch .action { flex-shrink: 0; max-width: 62px; overflow-wrap: anywhere }
+.copy small { white-space: normal; overflow-wrap: anywhere; line-height: 1.3 }

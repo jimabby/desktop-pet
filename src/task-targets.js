@@ -23,7 +23,7 @@ function parseTarget(link, platform = process.platform) {
     return app && terminals.has(app[1]) ? { kind: 'terminal', app: terminals.get(app[1]) } : null;
   }
   if (/^https?:\/\/[^/]/i.test(link) && url.hostname) {
-    const chat = /^(chatgpt\.com|chat\.openai\.com|claude\.ai|gemini\.google\.com)$/.test(url.hostname);
+    const chat = /^(chatgpt\.com|chat\.openai\.com|claude\.ai|gemini\.google\.com|grok\.com|chat\.deepseek\.com)$/.test(url.hostname);
     return { kind: chat ? 'chat' : 'web', url: url.href };
   }
   if (/^(vscode(?:-insiders)?|windsurf|cursor):\/\/file\/[^/]/.test(link) &&

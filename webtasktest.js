@@ -11,27 +11,43 @@ const token = 'unit-test-secret';
 const a = '12345678-abcd-4234-abcd-11110000aaaa';
 const b = '12345678-abcd-4234-abcd-11110000bbbb';
 const aliases = new Map();
+const allowed = ['chatgpt.com', 'chat.openai.com', 'claude.ai', 'gemini.google.com', 'grok.com', 'chat.deepseek.com'];
+assert.deepEqual([...script.matchAll(/^\/\/ @match\s+(\S+)/gm)].map(m => m[1]).sort(),
+  allowed.map(host => 'https://' + host + '/*').sort());
+assert.deepEqual([...script.matchAll(/^\/\/ @connect\s+(\S+)/gm)].map(m => m[1]), ['127.0.0.1']);
 let tabs = 0;
-function tab(hostname, pathname, { zh = false, configured = true, delayed = false } = {}) {
+function tab(hostname, pathname, {
+  zh = false, configured = true, delayed = false, protocol = 'https:', port = '', framed = false
+} = {}) {
   const source = script.replace('const PORT = 7337;', 'const PORT = 15467;')
     .replace("const TOKEN = '';", "const TOKEN = '" + (configured ? token : '') + "';");
-  const location = { hostname, pathname, protocol: 'https:' };
+  const location = { hostname, pathname, protocol, port };
   const window = { addEventListener: (name, cb) => { window[name] = cb; } };
-  window.top = window;
+  window.top = framed ? {} : window;
   const messages = [], timers = new Map(), warnings = [], requests = [];
-  let clock = 0, next = 0, check, control, setAlias, nickname, menuLabel;
+  const menu = new Map();
+  let clock = 0, next = 0, check, control, nickname, scans = 0;
   const forbidden = () => assert.fail('Page content or full URLs must never be read');
   for (const key of ['href', 'search', 'hash']) Object.defineProperty(location, key, {get: forbidden});
   const document = {
-    body: {}, get title() { forbidden(); },
+    body: {get innerText() { forbidden(); }, get textContent() { forbidden(); }, get innerHTML() { forbidden(); }},
+    get title() { forbidden(); },
     querySelectorAll(selector) {
+      scans++;
       assert.match(selector, /停止生成/);
       assert.match(selector, /Stop response/);
-      return control ? [newButton(false), control] : [];
+      if (!control || (control.marker && !selector.split(',').includes(control.marker))) return [];
+      return [newButton({visible: false}), control];
     }
   };
-  function newButton(visible = true) {
-    return { closest: () => null, getClientRects: () => visible ? [{}] : [] };
+  function newButton({visible = true, marker, disabled = false} = {}) {
+    return {
+      marker, get textContent() { forbidden(); }, get title() { forbidden(); },
+      get isConnected() { return this === control; },
+      matches(selector) { return !this.marker || selector.split(',').includes(this.marker); },
+      closest: selector => disabled && selector.includes('[disabled]') ? {} : null,
+      getClientRects: () => visible ? [{}] : []
+    };
   }
   vm.runInNewContext(source, {
     window, document, location, navigator: {language: zh ? 'zh-CN' : 'en-US'},
@@ -41,7 +57,11 @@ function tab(hostname, pathname, { zh = false, configured = true, delayed = fals
     setInterval(fn) { check = fn; },
     setTimeout(fn, ms) { timers.set(++next, [clock + ms, fn]); return next; },
     clearTimeout(id) { timers.delete(id); },
-    GM_registerMenuCommand(label, fn) { menuLabel = label; setAlias = fn; },
+    GM_registerMenuCommand(label, fn) {
+      assert.equal(typeof fn, 'function');
+      assert(!menu.has(label), 'menu command registered twice');
+      menu.set(label, fn);
+    },
     GM_getValue: (key, fallback) => aliases.get(key) || fallback,
     GM_setValue: (key, value) => aliases.set(key, value),
     GM_deleteValue: key => aliases.delete(key),
@@ -58,12 +78,17 @@ function tab(hostname, pathname, { zh = false, configured = true, delayed = fals
     check?.();
   }
   return {
-    messages, requests, warnings, window, menuLabel, advance,
+    messages, requests, warnings, window, advance, menu,
+    scans: () => scans,
+    menuLabel: [...menu.keys()].find(label => /Name this chat|别名/.test(label)),
     last: () => messages.at(-1),
-    start() { control = newButton(); check?.(); },
+    start(options) { control = newButton(options); check?.(); },
     stop() { control = null; check?.(); },
+    changeMarker(marker) { control.marker = marker; check?.(); },
     navigate(path) { location.pathname = path; check?.(); },
-    name(value) { nickname = value; setAlias(); }
+    name(value) { nickname = value; menu.get(this.menuLabel)(); },
+    manualStart() { menu.get(zh ? '桌宠 · 手动标记生成中' : 'Desktop Pet · Mark working')(); },
+    manualDone() { menu.get(zh ? '桌宠 · 手动标记回复完成' : 'Desktop Pet · Mark done')(); }
   };
 }
 
@@ -179,4 +204,109 @@ delayed.advance(1000);
 assert.equal(delayed.requests.length, 1);
 delayed.requests[0].onload({status: 200});
 assert.equal(delayed.last().event, 'done');
-console.log('Web task tests passed (offline simulated pages and local session tracker).');
+// Both new providers require a saved UUID. Follow only explicit routes,
+// excluding public shares, settings and trailing path components.
+for (const [host, path, provider, marker] of [
+  ['grok.com', '/c/' + a, 'grok', 'button[data-testid="stop-generation-button"]'],
+  ['grok.com', '/chat/' + b, 'grok', 'button[aria-label="Stop generation" i]'],
+  ['chat.deepseek.com', '/a/chat/s/' + a, 'deepseek', '[role="button"][aria-label="停止生成" i]'],
+  ['chat.deepseek.com', '/a/chat/s/' + b.toUpperCase(), 'deepseek', '[role="button"][aria-label="Stop answering" i]']
+]) {
+  const t = tab(host, path + '/');
+  t.start({marker, disabled: true});
+  t.start({marker, visible: false});
+  t.start({marker: 'button[aria-label="Stop playback" i]'});
+  assert.equal(t.messages.length, 0);
+  t.start({marker});
+  assert.equal(t.last().source, provider);
+  assert.equal(t.last().link, 'https://' + host + path);
+  assert.equal(t.last().event, 'busy');
+  assert.doesNotMatch(JSON.stringify(t.messages), /unit-test-secret/);
+  const scans = t.scans();
+  t.manualDone();
+  for (let i = 0; i < 20; i++) t.advance(120);
+  assert.equal(t.scans(), scans, 'streaming reuses the same live stop control');
+  assert.equal(t.messages.length, 1, 'menu must not stop automatic tracking');
+  t.changeMarker('button[aria-label="Send" i]');
+  t.advance(900);
+  assert.equal(t.last().event, 'done');
+  t.navigate('/settings');
+  assert.equal(t.last().event, 'idle');
+  t.advance(16000);
+  assert.equal(t.messages.length, 3, 'changing chats cancelled the old expiry');
+}
+for (const [host, path, options] of [
+  ['grok.com', '/'], ['grok.com', '/share/' + a], ['grok.com', '/C/' + b],
+  ['grok.com', '/c/' + a + '/private'], ['grok.com', '/c/' + a.slice(1)],
+  ['chat.deepseek.com', '/'], ['chat.deepseek.com', '/a/chat/s/' + b + '/edit'],
+  ['chat.deepseek.com', '/a/chat/s/project-name'], ['chat.deepseek.com', '/share/' + a],
+  ['chat.deepseek.com', '/chat/' + a], ['chat.deepseek.com', '/a/chat/s/' + a.replace('a', 'z')],
+  ['grok.com.evil.test', '/c/' + a], ['www.grok.com', '/c/' + a],
+  ['deepseek.com', '/a/chat/s/' + a], ['chat.deepseek.com.example', '/a/chat/s/' + b],
+  ['grok.com', '/c/' + a, {port: '8443'}], ['grok.com', '/c/' + a, {protocol: 'http:'}],
+  ['chat.deepseek.com', '/a/chat/s/' + a, {framed: true}]
+]) {
+  const t = tab(host, path, options);
+  t.start();
+  if (t.menu.size) { t.manualStart(); t.manualDone(); }
+  assert.equal(t.scans(), 0, host + path + ' should not inspect controls');
+  assert.equal(t.requests.length, 0, host + path + ' should remain silent');
+}
+
+for (const [host, path, nextPath, zh] of [
+  ['chatgpt.com', '/c/' + a, '/c/' + b, false],
+  ['claude.ai', '/chat/' + a, '/chat/' + b, true],
+  ['gemini.google.com', '/app/0123456789abcdef', '/app/1123456789abcdef', false],
+  ['grok.com', '/c/' + a, '/chat/' + b, true],
+  ['chat.deepseek.com', '/a/chat/s/' + a, '/a/chat/s/' + b, true]
+]) {
+  const t = tab(host, path, {zh});
+  assert.equal(t.menu.size, 3);
+  t.manualDone();
+  assert.equal(t.messages.length, 0);
+  t.manualStart();
+  t.manualStart();
+  const started = t.last();
+  assert.equal(started.event, 'busy');
+  assert.equal(started.link, 'https://' + host + path);
+  t.advance(7000);
+  assert.equal(t.messages.length, 1, 'manual turns survive missing controls');
+  t.advance(1000);
+  assert.equal(t.last().session, started.session);
+  assert.equal(t.messages.length, 2);
+  t.name('Project 5');
+  assert.equal(t.last().project, 'Project 5');
+  t.manualDone();
+  t.manualDone();
+  assert.equal(t.last().event, 'done');
+  t.advance(15000);
+  assert.equal(t.last().event, 'idle');
+  t.manualStart();
+  t.navigate(nextPath);
+  assert.equal(t.last().event, 'idle');
+  t.manualDone();
+  t.advance(9000);
+  assert.equal(t.messages.length, 7);
+  t.manualStart();
+  const next = t.last();
+  assert.notEqual(next.session, started.session);
+  t.start();
+  t.manualDone();
+  assert.equal(t.last().event, 'busy', 'real control takes over from the menu');
+  t.stop();
+  t.advance(900);
+  assert.equal(t.last().event, 'done', 'automatic completion still works');
+  assert.equal(t.last().session, next.session);
+  t.manualStart();
+  t.window.pagehide();
+  t.advance(20000);
+  t.window.pageshow();
+  assert.equal(t.last().event, 'idle', 'hidden page left no manual task');
+}
+const queued = tab('grok.com', '/c/' + a, {delayed: true});
+queued.manualStart();
+queued.advance(9000);
+queued.manualDone();
+queued.requests[0].onload({status: 200});
+assert.deepEqual(queued.messages.map(message => message.event), ['busy', 'done']);
+console.log('Web task tests passed (five simulated providers, automatic and manual status, local tracker).');

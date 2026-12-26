@@ -4,6 +4,116 @@ const { createSessions } = require('./src/sessions');
 const { createTaskManager } = require('./src/task-manager');
 const { parseTarget, openTarget } = require('./src/task-targets');
 
+
+async function testParallelProjects() {
+  const store = new Map([['discoverTools', true]]);
+  const sessions = createSessions(() => {}, () => 10);
+  const openConfirms = new Map(), opened = [];
+  const warp = 'pet-focus://app/WarpTerminal';
+  const tty = 'pet-focus://tty/iTerm.app/ttys019';
+  const sid = '43219876-abcd-4321-9876-010203040506';
+  const row = (pid, project, link, source = 'codex') =>
+    ({pid, project, source, link, app: '', session: String(pid)});
+  const items = [
+    row(11, 'Game', warp), row(12, 'Pet', warp), row(13, '', warp),
+    row(14, 'Same name', tty), row(15, 'Same name', tty.replace('019', '020')),
+    row(16, 'Same name', tty, 'grok'), row(17, 'Game', ''), row(18, 'Elsewhere', '')
+  ];
+  const tasks = createTaskManager({
+    store, sessions, openConfirms, platform: 'darwin', clock: () => 10, ui: en => en,
+    scan: async () => items, exec: async () => assert.fail('Unexpected OS automation'),
+    shell: {openExternal: async url => opened.push(url)},
+    acknowledgeConfirm: key => { openConfirms.get(key).acked = true; }
+  });
+  sessions.accept({event: 'busy', source: 'codex', project: 'Game', session: 'work', link: warp});
+  sessions.accept({event: 'confirm', source: 'codex', project: 'Same name', session: 'tab', link: tty + '?sid=' + sid});
+  await tasks.poll();
+  const snapshot = () => tasks.snapshot({refresh: false});
+  const targets = () => snapshot().sessions.filter(r => r.detected);
+  assert.deepEqual(targets().map(r => r.key), [12, 13, 15, 16, 18].map(n => 'detected:' + n),
+    'same window must retain distinct projects, unlabelled tasks, tabs and sources');
+  assert.equal(targets()[0].jumpLabel, 'Show terminal');
+  assert.equal(targets()[1].project, '');
+  assert.equal(targets()[2].hint, 'iTerm 020');
+  assert.equal(targets()[3].hint, 'iTerm 019');
+  assert.deepEqual(tasks.describe({link:'pet-focus://tty/Apple_Terminal/ttys000012'}),
+    {canJump:true, jumpLabel:'Return to tab', hint:'Terminal 000012'});
+  assert(!JSON.stringify(snapshot()).includes(sid));
+  sessions.accept({event:'done', source:'codex', session:'work'});
+  assert(targets().some(r => r.key === 'detected:11'), 'finished hook must not hide a live project');
+
+  const chats = [
+    ['chatgpt', 'chatgpt.com/c/', '12345678-abcd-4234-9999-abcd12345601'],
+    ['claude', 'claude.ai/chat/', '12345678-abcd-4234-9999-abcd12345602'],
+    ['gemini', 'gemini.google.com/u/1/app/', '0123456789abcdef'],
+    ['grok', 'grok.com/c/', '12345678-abcd-4234-9999-abcd12345604'],
+    ['grok', 'grok.com/chat/', '12345678-abcd-4234-9999-abcd12345605'],
+    ['deepseek', 'chat.deepseek.com/a/chat/s/', '12345678-abcd-4234-9999-abcd12345606']
+  ];
+  const links = [];
+  for (const [source, route, id] of chats) {
+    const link = 'https://' + route + id;
+    const {key} = sessions.accept({source, project:'Shared', session:'web-tab-' + links.length,
+      event:'confirm', link, text:'local prompt'});
+    const prompt = sessions.get(key);
+    openConfirms.set(key, {...prompt, acked:false});
+    links.push(link);
+    for (const rows of [snapshot().sessions, snapshot().prompts]) {
+      const item = rows.find(r => r.key === key);
+      assert.equal(item.source, source);
+      assert.equal(item.jumpLabel, 'Open chat');
+      assert.equal(item.hint, '#' + id.slice(-6));
+      assert.equal(item.project, 'Shared');
+      assert(item.canJump);
+      assert(!('link' in item || 'pid' in item || 'app' in item));
+    }
+  }
+  const view = snapshot();
+  assert.equal(view.prompts.length, chats.length);
+  assert.equal(new Set(view.prompts.map(p => p.hint)).size, chats.length);
+  assert.doesNotMatch(JSON.stringify(view), /https:|pet-focus:|12345678-abcd|0123456789abcdef/);
+  for (const prompt of view.prompts) await tasks.jump(prompt.key, prompt.jumpId);
+  assert.deepEqual(opened, links, 'same project labels must not redirect a different chat');
+  assert([...openConfirms.values()].every(p => p.acked));
+  assert.deepEqual(tasks.describe({link: 'https://grok.com.invalid/c/' + sid}),
+    {canJump:true, jumpLabel:'Open link'});
+  for (const link of ['https://chat.deepseek.com/a/chat/s/named-chat',
+    'https://claude.ai/new?token=' + sid, 'https://gemini.google.com/app#' + sid]) {
+    assert.equal(tasks.describe({link}).hint, undefined, 'do not derive labels from private text or URL extras');
+  }
+}
+
+async function testRefreshDuringJump() {
+  let now = 0, scan = 0, release;
+  const old = {pid:90, source:'grok', session:'90', project:'Game', app:'Grok', link:''};
+  const replacement = {...old, project:'Pet'};
+  const commands = [];
+  const tasks = createTaskManager({
+    store:new Map([['discoverTools',true]]), sessions:createSessions(() => {}, () => now),
+    openConfirms:new Map(), platform:'darwin', ui:en => en, clock:() => now,
+    exec: async (file, args) => { commands.push([file, args]); return {stdout:''}; },
+    scan: async () => {
+      scan++;
+      if (scan === 2) return new Promise(resolve => { release = resolve; });
+      return [scan === 1 ? old : replacement];
+    }
+  });
+  await tasks.poll();
+  const first = tasks.snapshot({refresh:false}).sessions[0];
+  const jump = tasks.jump(first.key, first.jumpId);
+  now = 21000;
+  await tasks.poll();
+  release([old]);
+  await assert.rejects(jump, /Could not switch/);
+  const fresh = tasks.snapshot({refresh:false}).sessions[0];
+  assert.equal(fresh.project, 'Pet');
+  assert.notEqual(first.jumpId, fresh.jumpId);
+  await assert.rejects(tasks.jump(first.key, first.jumpId), /Target changed/);
+  assert.equal(commands.length, 0);
+  await tasks.jump(fresh.key, fresh.jumpId);
+  assert.deepEqual(commands, [['/usr/bin/open', ['-a','Grok']]]);
+}
+
 async function test() {
   const tty = 'pet-focus://tty/Apple_Terminal/ttys012';
   const sid = '12345678-abcd-4321-baaa-123456789abc';
@@ -111,6 +221,8 @@ async function test() {
   await tasks.poll();
   assert.equal(scans, before);
   assert(!tasks.snapshot().sessions.some(r => r.detected));
+  await testParallelProjects();
+  await testRefreshDuringJump();
   console.log('Task manager passed: targets, stale tabs, multi-project routing, failed jumps, prompt races and discovery.');
 }
 test().catch(error => { console.error(error); process.exitCode = 1; });

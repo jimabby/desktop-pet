@@ -200,7 +200,7 @@
   }
 
   const tools = new Map(Object.entries({
-    claude: 'Claude', codex: 'Codex', chatgpt: 'ChatGPT', gemini: 'Gemini',
+    claude: 'Claude', codex: 'Codex', chatgpt: 'ChatGPT', gemini: 'Gemini', grok: 'Grok',
     cursor: 'Cursor', vscode: 'VS Code', deepseek: 'DeepSeek', aider: 'Aider'
   }));
   const states = new Map(Object.entries({
@@ -219,6 +219,7 @@
     const { prompt, group } = row;
     const detail = [];
     if (safeLabel(row.project || prompt?.project) && row.session && group !== 2) detail.push(sessionName(row));
+    if (row.hint && group === 2) detail.push(row.hint);
     if (group === 0) {
       const waited = duration(prompt?.at ? Math.max(0, Date.now() - prompt.at) : row.waitingMs || 0);
       detail.push(t('Waiting ' + waited, '已等待 ' + waited));

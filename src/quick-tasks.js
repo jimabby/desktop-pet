@@ -8,7 +8,10 @@ function queue(snapshot, now, limit = 8) {
   const priority = { confirm: 0, error: 1, busy: 2, detected: 3, done: 4 };
   const add = (r, status, dest = entries) => {
     const label = s => String(s || '').split(/[\\/]/).filter(Boolean).pop()?.slice(0, 80) || '';
-    dest.push({ key: r.key, jumpId: r.jumpId, source: label(r.source), project: label(r.project || r.session),
+    const project = label(r.project);
+    // Never treat a discovered PID or raw session identifier as a project.
+    dest.push({ key: r.key, jumpId: r.jumpId, source: label(r.source), project,
+      hint: /^(?:(?:Terminal|iTerm) \d{3,6}|#[a-f0-9]{6})$/i.test(r.hint || '') ? r.hint : '',
       status, until: status === 'delayed' ? r.snoozedUntil : 0, jumpLabel: r.canJump ? r.jumpLabel : '', since: r.at ?? (status === 'busy' ? r.startedAt : r.updatedAt) });
   };
   let count = 0, errors = 0, working = 0;

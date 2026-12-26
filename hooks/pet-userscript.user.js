@@ -1,12 +1,14 @@
 // ==UserScript==
-// @name         Desktop Pet — ChatGPT, Claude & Gemini bridge
+// @name         Desktop Pet — ChatGPT, Claude, Gemini, Grok & DeepSeek
 // @namespace    desktop-pet
-// @version      1.1.0
+// @version      1.2.0
 // @description  Show local AI tasks and open the matching chat from Desktop Pet.
 // @match        https://chatgpt.com/*
 // @match        https://chat.openai.com/*
 // @match        https://claude.ai/*
 // @match        https://gemini.google.com/*
+// @match        https://grok.com/*
+// @match        https://chat.deepseek.com/*
 // @run-at       document-idle
 // @noframes
 // @grant        GM_xmlhttpRequest
@@ -23,8 +25,10 @@
  * only. A saved chat's canonical URL and optional nickname go to Desktop Pet.
  * No titles, messages, form data, query strings or fragments are collected.
  * Use the userscript menu on a saved chat to set or remove its nickname.
+ * If there is no recognizable stop button, use Mark working, then Mark done.
  * 在脚本管理器中安装，更新时保留下方端口和令牌。可在已保存的对话里通过
  * 脚本菜单设置本地别名。桌宠收到的链接仅含站点和会话路径。
+ * 若页面没有可识别的停止按钮，可在菜单手动标记生成中和回复完成。
  */
 (function () {
   'use strict';
@@ -35,16 +39,20 @@
   const host = location.hostname;
   const source = new Map([
     ['chatgpt.com', 'chatgpt'], ['chat.openai.com', 'chatgpt'],
-    ['claude.ai', 'claude'], ['gemini.google.com', 'gemini']
+    ['claude.ai', 'claude'], ['gemini.google.com', 'gemini'],
+    ['grok.com', 'grok'], ['chat.deepseek.com', 'deepseek']
   ]).get(host);
-  if (!source || location.protocol !== 'https:' || window.top !== window) return;
+  if (!source || location.protocol !== 'https:' || (location.port && location.port !== '443') ||
+      window.top !== window) return;
 
   const zh = /^zh\b/i.test(navigator.language);
   const tab = crypto.randomUUID().slice(-12);
   const heartbeat = 8000, lease = 90000, resultTime = 15000;
-  const uuid = '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})';
+  const uuid = '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})';
   const chatGPT = new RegExp('^/(?:g/g-[^/]+/)?c/' + uuid + '/?$', 'i');
   const claude = new RegExp('^/chat/' + uuid + '/?$', 'i');
+  const grok = new RegExp('^/(c|chat)/' + uuid + '/?$');
+  const deepseek = new RegExp('^/a/chat/s/' + uuid + '/?$');
   let serial = 0, lastWarning = -Infinity;
 
   // Only build links from recognized IDs. A project slug can contain a name,
@@ -60,6 +68,15 @@
       id = claude.exec(path)?.[1];
       prefix = '/chat/';
       if (!id && path !== '/' && !/^\/new\/?$/.test(path)) return null;
+    } else if (source === 'grok') {
+      const match = grok.exec(path);
+      if (!match) return null;
+      id = match[2];
+      prefix = '/' + match[1] + '/';
+    } else if (source === 'deepseek') {
+      id = deepseek.exec(path)?.[1];
+      if (!id) return null;
+      prefix = '/a/chat/s/';
     } else {
       const match = /^\/(u\/\d{1,2}\/)?app(?:\/([0-9a-f]{16}))?\/?$/i.exec(path);
       if (!match) return null;
@@ -129,30 +146,86 @@
     'form button[aria-label="Stop" i]', 'form button[aria-label="停止"]'
   ];
   if (source === 'gemini') selectors.push('button mat-icon[data-mat-icon-name="stop"]');
+  if (source === 'grok' || source === 'deepseek') {
+    // Some composers use ARIA buttons. Match generation controls only,
+    // never message text, SVG paths or generated CSS class names.
+    for (const kind of ['button', '[role="button"]']) {
+      for (const id of ['stop-generation', 'stop-generation-button', 'stop-generating',
+        'stop-response-button', 'composer-stop-button', 'stop-streaming']) {
+        selectors.push(kind + '[data-testid="' + id + '"]');
+      }
+      for (const label of ['Stop generation', 'Stop generating', 'Stop generating response',
+        'Stop streaming', 'Stop response', 'Stop answering', '停止生成', '停止回答', '停止回复', '停止回覆']) {
+        selectors.push(kind + '[aria-label="' + label + '" i]');
+      }
+      for (const label of ['Stop', '停止']) {
+        selectors.push('form ' + kind + '[aria-label="' + label + '" i]',
+          '[role="form"] ' + kind + '[aria-label="' + label + '" i]');
+      }
+    }
+  }
   const selector = selectors.join(',');
+  let matchedControl = null;
+  function visibleButton(node) {
+    const button = node.closest('button,[role="button"]') || node;
+    if (button.closest('[hidden],[aria-hidden="true"],[aria-disabled="true"],[disabled]')) return null;
+    return button.getClientRects().length ? button : null;
+  }
+
   function stopButton() {
+    // During streaming, recheck the same live control instead of repeatedly
+    // running the full selector list over a growing conversation.
+    if (matchedControl?.isConnected && matchedControl.matches(selector)) {
+      const active = visibleButton(matchedControl);
+      if (active) return active;
+    }
+    matchedControl = null;
     for (const node of document.querySelectorAll(selector)) {
-      const button = node.closest('button') || node;
-      if (!button.closest('[hidden],[aria-hidden="true"]') && button.getClientRects().length) return button;
+      const button = visibleButton(node);
+      if (button) {
+        matchedControl = node;
+        return button;
+      }
     }
     return null;
   }
 
   let current = null, stale = null, suspended = false;
+  function begin(r) {
+    return { route: r, session: `web:${host}:${tab}:${++serial}:${r.short}` };
+  }
+
   function detach() {
-    if (current?.phase === 'busy') publish(current, 'idle');
+    if (!current) return;
+    clearTimeout(current.expiry);
+    if (current.phase !== 'idle') publish(current, 'idle');
     current = null;
+  }
+
+  function finish(task) {
+    task.button = null;
+    task.manual = false;
+    publish(task, 'done');
+    task.expiry = setTimeout(() => {
+      if (task.phase === 'done') publish(task, 'idle');
+    }, resultTime);
   }
 
   function check() {
     if (suspended) return;
     const r = route();
+    if (!r) {
+      matchedControl = null;
+      if (current?.button) stale = current.button;
+      detach();
+      return;
+    }
     const button = stopButton();
     if (button !== stale) stale = null;
-    if (current && current.route.key !== r?.key) {
+    if (current && current.route.key !== r.key) {
       // A first prompt often starts on /new before the app assigns an ID.
       // Keep that turn only if its actual stop button survives the promotion.
-      if (current.phase === 'busy' && !current.route.link && r?.link &&
+      if (current.phase === 'busy' && !current.manual && !current.route.link && r.link &&
           button && button === current.button) {
         current.route = r;
         publish(current, 'busy');
@@ -161,29 +234,43 @@
         detach();
       }
     }
-    if (!r || stale) return;
-    if (button) {
-      if (!current) {
-        current = { route: r, session: `web:${host}:${tab}:${++serial}:${r.short}` };
-      }
+    if (button && !stale) {
+      current ??= begin(r);
+      current.manual = false;
       current.button = button;
       current.missing = null;
       if (current.phase !== 'busy' || Date.now() - current.sent >= heartbeat) {
         clearTimeout(current.expiry);
         publish(current, 'busy');
       }
+    } else if (current?.manual) {
+      if (Date.now() - current.sent >= heartbeat) publish(current, 'busy');
     } else if (current?.phase === 'busy') {
       // Streaming controls briefly disappear when a page swaps DOM nodes.
       current.missing ??= Date.now();
       if (Date.now() - current.missing < 650) return;
-      const finished = current;
-      finished.button = null;
-      publish(finished, 'done');
-      finished.expiry = setTimeout(() => {
-        if (finished.phase === 'done') publish(finished, 'idle');
-      }, resultTime);
+      finish(current);
     }
   }
+
+  // Manual status uses the same tab session, lease and queue. An actual
+  // stop button always takes over. A menu click never ends an automatic turn.
+  GM_registerMenuCommand(zh ? '桌宠 · 手动标记生成中' : 'Desktop Pet · Mark working', () => {
+    if (suspended) return;
+    check();
+    const r = route();
+    if (!r) return alert(zh ? '请先打开支持的对话。' : 'Open a supported chat first.');
+    if (current?.phase === 'busy') return;
+    current ??= begin(r);
+    clearTimeout(current.expiry);
+    current.manual = true;
+    publish(current, 'busy');
+  });
+  GM_registerMenuCommand(zh ? '桌宠 · 手动标记回复完成' : 'Desktop Pet · Mark done', () => {
+    if (suspended) return;
+    check();
+    if (current?.manual) finish(current);
+  });
 
   GM_registerMenuCommand(zh ? '桌宠 · 设置此对话的项目别名' : 'Desktop Pet · Name this chat', () => {
     const r = route();
@@ -210,11 +297,15 @@
   });
   observer.observe(document.body, {
     childList: true, subtree: true, attributes: true,
-    attributeFilter: ['aria-label', 'aria-hidden', 'hidden', 'data-testid', 'data-test-id']
+    attributeFilter: ['aria-label', 'aria-hidden', 'aria-disabled', 'disabled', 'hidden', 'role', 'data-testid', 'data-test-id']
   });
   setInterval(check, 1000);
   window.addEventListener('popstate', check);
-  window.addEventListener('pagehide', () => { suspended = true; detach(); });
+  window.addEventListener('pagehide', () => {
+    suspended = true;
+    matchedControl = stale = null;
+    detach();
+  });
   window.addEventListener('pageshow', () => { suspended = false; check(); });
   check();
 })();

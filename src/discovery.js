@@ -11,12 +11,12 @@ const exec = promisify(execFile);
 const APPS = new Map([
   ['ChatGPT', 'chatgpt'], ['Claude', 'claude'], ['Codex', 'codex'],
   ['Cursor', 'cursor'], ['Windsurf', 'windsurf'], ['Gemini', 'gemini'],
-  ['Perplexity', 'perplexity'], ['DeepSeek', 'deepseek'], ['Ollama', 'ollama'],
+  ['Perplexity', 'perplexity'], ['DeepSeek', 'deepseek'], ['Grok', 'grok'], ['Ollama', 'ollama'],
   ['LM Studio', 'lmstudio'], ['OpenCode', 'opencode'], ['Antigravity', 'antigravity']
 ]);
 const CLI = new Map([
   ['claude', 'claude'], ['claude-code', 'claude'], ['codex', 'codex'],
-  ['gemini', 'gemini'], ['aider', 'aider'], ['cursor-agent', 'cursor'],
+  ['gemini', 'gemini'], ['grok', 'grok'], ['deepseek', 'deepseek'], ['aider', 'aider'], ['cursor-agent', 'cursor'],
   ['opencode', 'opencode'], ['copilot', 'copilot'], ['ollama', 'ollama'],
   ['qwen', 'qwen'], ['kimi', 'kimi'], ['cline', 'cline']
 ]);

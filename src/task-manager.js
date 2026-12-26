@@ -62,7 +62,18 @@ function createTaskManager({ store, sessions, openConfirms, acknowledgeConfirm, 
   }
   function describe(row) {
     const t = target(row);
-    return { canJump: !!t, jumpLabel: t ? ui(...labels[t.kind]) : '' };
+    // Keep full conversation IDs and window handles in the main process.
+    // The last few characters are enough to tell otherwise identical rows apart.
+    let hint = '';
+    if (t?.kind === 'tab') {
+      hint = (t.term === 'Apple_Terminal' ? 'Terminal ' : 'iTerm ') + t.tty.slice(4);
+    } else if (t?.kind === 'chat') {
+      const id = new URL(t.url).pathname.split('/').filter(Boolean).pop();
+      if (/^(?:[a-f\d]{16}|[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12})$/i.test(id || '')) {
+        hint = '#' + id.slice(-6);
+      }
+    }
+    return { canJump: !!t, jumpLabel: t ? ui(...labels[t.kind]) : '', ...(hint ? { hint } : {}) };
   }
   function view(row) {
     // Window handles, editor paths and chat URLs stay in the main process.
@@ -75,9 +86,15 @@ function createTaskManager({ store, sessions, openConfirms, acknowledgeConfirm, 
     const visible = rows.map(view);
     if (allowed()) {
       for (const item of found.values()) {
-        const duplicate = rows.some(r => ['busy','confirm'].includes(r.status) && item.source === r.source &&
-          ((item.link && item.link.split('?')[0] === r.link.split('?')[0]) ||
-           (!item.link && item.project && item.project === r.project)));
+        // An app-level target (e.g. Warp) may host several projects.
+        // Only an exact terminal tab or a matching coarse project can merge.
+        const duplicate = rows.some(r => {
+          if (!['busy','confirm'].includes(r.status) || item.source !== r.source) return false;
+          if (item.link?.startsWith('pet-focus://tty/')) {
+            return item.link.split('?')[0] === (r.link || '').split('?')[0];
+          }
+          return !!item.project && item.project === r.project && (!item.link || item.link === r.link);
+        });
         if (!duplicate) visible.push(view(item));
       }
     }
@@ -98,7 +115,8 @@ function createTaskManager({ store, sessions, openConfirms, acknowledgeConfirm, 
       if (row.detected) {
         const current = await scan();
         if (!allowed() || found.get(key)?.jumpId !== row.jumpId || !current.some(item => same(row, item))) {
-          found.delete(key);
+          // A parallel refresh may already have found a new window at this PID.
+          if (found.get(key)?.jumpId === row.jumpId) { found.delete(key); changed(); }
           throw new Error(missing);
         }
       }

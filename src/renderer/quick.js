@@ -14,6 +14,14 @@ compact.title = ui('Silence task bubbles, chimes and system alerts', '关闭任�
 for (const action of ['inbox','compact','close']) {
   el('#' + action).onclick = () => window.quick.choose(action);
 }
+const projectFilter = el('#projectFilter');
+projectFilter.setAttribute('aria-label',ui('Filter by project', '按项目筛选'));
+let project = '', lastProjects = '';
+projectFilter.onchange = () => {
+  project = projectFilter.value;
+  select(filter);
+};
+const brands = new Map([['chatgpt','GPT'],['claude','C'],['grok','Gr'],['gemini','Gem'],['deepseek','D']]);
 const search = el('#query');
 search.placeholder = ui('Find project or tool', '搜索项目或 AI 工具');
 search.setAttribute('aria-label', search.placeholder);
@@ -23,7 +31,7 @@ search.addEventListener('input', () => {
   render();
 });
 window.addEventListener('keydown', e => {
-  if (e.isComposing || e.keyCode === 229) return;
+  if (e.isComposing || e.keyCode === 229 || e.target === projectFilter) return;
   if ((e.key === '/' && e.target !== search && !e.metaKey && !e.ctrlKey && !e.altKey) ||
       ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f')) {
     e.preventDefault();
@@ -31,6 +39,11 @@ window.addEventListener('keydown', e => {
     search.select();
   } else if (e.key === 'Escape') {
     e.preventDefault();
+    if (!search.value && project) {
+      projectFilter.value = '';
+      projectFilter.onchange();
+      return;
+    }
     if (!search.value) { window.quick.choose('close'); return; }
     search.value = '';
     search.dispatchEvent(new Event('input'));
@@ -69,11 +82,14 @@ function renderRow(r) {
   const row = node('div','row ' + r.status,list);
   const action = button(row,'switch','jump',r);
   const caption = r.project || r.source;
-  node('span','icon',action,marks[r.status]).ariaHidden = 'true';
+  const brand = r.source.toLowerCase();
+  const icon = node('span','icon',action,brands.get(brand) || marks[r.status]);
+  icon.ariaHidden = 'true';
+  if (brands.has(brand)) icon.dataset.ai = brand;
   const copy = node('span','copy',action);
   node('strong','',copy,caption);
   const meta = node('small','',copy);
-  meta.dataset.tool = r.project ? r.source : '';
+  meta.dataset.tool = [r.project ? r.source : '', r.hint].filter(Boolean).join(' · ');
   meta.dataset.status = r.status;
   meta.dataset.time = String(r.until || r.since || 0);
   updateTime(meta);
@@ -81,7 +97,8 @@ function renderRow(r) {
   const shortLabel = zh && r.jumpLabel === '返回终端标签页' ? '回到终端页' : r.jumpLabel;
   const label = shortLabel ? shortLabel + ' ↗' : ui('No link', '无入口');
   node('span','action',action,label);
-  action.title = caption + ' · ' + (r.jumpLabel || label);
+  action.title = [caption, r.project ? r.source : '', r.hint, titles[r.status], r.jumpLabel || label].filter(Boolean).join(' · ');
+  action.setAttribute('aria-label',action.title);
   if (r.status === 'delayed') {
     const wake = button(row, 'later', 'wake', r, ui('Resume','恢复提醒'));
     wake.ariaLabel = caption + ' · ' + wake.textContent;
@@ -120,30 +137,47 @@ function select(id) {
 for (const id of tabs) el('#' + id).onclick = () => select(id);
 function render() {
   if (!view) return;
-  const summary = zh ? [view.count+' 项待确认',view.working+' 项进行中'] :
-    [view.count+' waiting',view.working+' running'];
-  if (view.errors) summary.push(view.errors + ui(' errors',' 项出错'));
+  const projects = [...new Set([...view.rows,...view.delayed].map(r => r.project).filter(Boolean))].sort();
+  // Keep an emptied project selected. A late update must never silently
+  // redirect Return to a different project while the user is typing.
+  if (project && !projects.includes(project)) projects.push(project);
+  const projectSignature = JSON.stringify(projects);
+  if (lastProjects !== projectSignature) {
+    lastProjects = projectSignature;
+    projectFilter.replaceChildren();
+    node('option','',projectFilter,ui('All projects','全部项目')).value = '';
+    for (const name of projects) node('option','',projectFilter,name).value = name;
+    projectFilter.value = project;
+  }
+  projectFilter.hidden = !project && projects.length < 2;
+  const active = project ? view.rows.filter(r => r.project === project) : view.rows;
+  const waiting = project ? view.delayed.filter(r => r.project === project) : view.delayed;
+  const count = active.filter(r => r.status === 'confirm').length;
+  const errors = active.filter(r => r.status === 'error').length;
+  const working = active.filter(r => r.status === 'busy').length;
+  const summary = zh ? [count+' 项待确认',working+' 项进行中'] :
+    [count+' waiting',working+' running'];
+  if (errors) summary.push(errors + ui(' errors',' 项出错'));
   el('#summary').textContent = summary.join(' · ');
-  const needs = view.count + view.errors;
-  const counts = [view.rows.length + view.more, needs, view.delayedCount];
+  const counts = [active.length + (project ? 0 : view.more), count + errors, waiting.length];
   tabs.forEach((id, i) => {
     const tab = el('#' + id);
     tab.setAttribute('aria-pressed', String(id === filter));
     tab.textContent = names[i] + ' ' + counts[i];
     tab.setAttribute('aria-controls','list');
   });
-  const eligible = filter === 'delayed' ? view.delayed : filter === 'attention'
-    ? view.rows.filter(r => r.status === 'confirm' || r.status === 'error') : view.rows;
+  const eligible = filter === 'delayed' ? waiting : filter === 'attention'
+    ? active.filter(r => r.status === 'confirm' || r.status === 'error') : active;
   const words = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const rows = words.length ? eligible.filter(r => {
-    const text = [r.project, r.source].join(' ').toLowerCase();
+    const text = [r.project, r.source, r.hint].join(' ').toLowerCase();
     return words.every(word => text.includes(word));
   }) : eligible.slice(0, 8);
   const more = words.length ? 0 : counts[tabs.indexOf(filter)] - rows.length;
   if (words.length) el('#summary').textContent = zh ? '找到 ' + rows.length + ' 项任务' : rows.length + ' matches';
   el('#inbox').textContent = ui('All tasks','全部任务') + (more ? ' (+' + more + ')' : '') + ' →';
   compact.setAttribute('aria-pressed', String(view.compact));
-  const sig = JSON.stringify([filter, !!words.length, rows]);
+  const sig = JSON.stringify([filter, project, !!waiting.length, !!words.length, rows]);
   if (sig === lastRows) return;
   lastRows = sig;
   const focused = document.activeElement;
@@ -160,7 +194,8 @@ function render() {
     const empty = words.length ? ui('No match in this tab. Esc clears the search.', '本栏没有匹配任务。按 Esc 清除搜索。') :
       filter === 'attention' ? ui('Nothing needs your attention.', '暂时没有需要处理的任务。') :
       filter === 'delayed' ? ui('No reminders snoozed.', '没有推迟的提醒。') :
-      view.delayedCount ? ui('Check Later for snoozed reminders.', '推迟的提醒在「稍后」里。') :
+      project && !waiting.length ? ui('No more tasks in this project. Choose All projects to switch.', '这个项目暂无任务，选「全部项目」可切换。') :
+      waiting.length ? ui('Check Later for snoozed reminders.', '推迟的提醒在「稍后」里。') :
       ui('All caught up. Open All tasks to connect your tools.', '现在没有待办。可以在「全部任务」里连接工具。');
     node('p','empty',list,empty);
   }
@@ -169,7 +204,7 @@ function render() {
 }
 window.quick.listen(snapshot => { view = snapshot; render(); });
 window.addEventListener('keydown', e => {
-  if (e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey || !['ArrowUp','ArrowDown'].includes(e.key)) return;
+  if (e.target === projectFilter || e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey || !['ArrowUp','ArrowDown'].includes(e.key)) return;
   const targets = Array.from(list.querySelectorAll('.row'), row => row.querySelector('button:not(:disabled)')).filter(Boolean);
   if (!targets.length) return;
   e.preventDefault();

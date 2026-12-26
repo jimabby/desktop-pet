@@ -169,7 +169,11 @@ body {
 .ai-badge.source-claude { background: #d97757; }
 .ai-badge.source-chatgpt { background: #10a37f; }
 .ai-badge.source-gemini { background: #4285f4; }
-.ai-badge.source-deepseek { background: #7d5fff; }
+.ai-badge.source-deepseek { background: #7052ce; }
+.ai-badge.source-grok { background: #273047; }
+.ai-badges.many { gap: 2px; width: 168px }
+.ai-badges.many .ai-badge { padding: 0 3px; min-width: 18px; font-size: 8px; white-space: nowrap }
+.source-grok .body { filter: drop-shadow(0 0 5px rgba(59, 76, 105, .82)) }
 
 .shadow {
   position: absolute;

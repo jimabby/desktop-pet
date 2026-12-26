@@ -867,7 +867,7 @@ function fmtDur(ms) {
   return ui(`${Math.floor(m / 60)}h ${m % 60}m`, `${Math.floor(m / 60)} 小时 ${m % 60} 分钟`);
 }
 
-const SOURCE_NAMES = { codex: 'Codex', cursor: 'Cursor', copilot: 'Copilot', aider: 'Aider', claude: 'Claude', chatgpt: 'ChatGPT', gemini: 'Gemini', deepseek: 'DeepSeek' };
+const SOURCE_NAMES = { codex: 'Codex', cursor: 'Cursor', copilot: 'Copilot', aider: 'Aider', claude: 'Claude', chatgpt: 'ChatGPT', gemini: 'Gemini', grok: 'Grok', deepseek: 'DeepSeek' };
 
 function sourceLabel(src) {
   if (src === 'setup-check') return ui(src, '连接测试');

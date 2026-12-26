@@ -140,6 +140,23 @@ function harness() {
   assert.equal(h.run('activeAis.size'), 0);
 }
 {
+  // Five assistants stay identifiable even when one has two differently cased sessions.
+  const h = harness();
+  const icons = { ChatGPT: 'GPT', Claude: 'C', Grok: 'Gr', Gemini: 'Gem', DeepSeek: 'D' };
+  for (const source of Object.keys(icons)) h.events.onAiState({ source, mood: 'working', ttl: 10000 });
+  const badges = h.node('ai-badges');
+  assert.equal(badges.children.length, 5);
+  assert(badges.classList.contains('many'));
+  for (const [name, icon] of Object.entries(icons)) {
+    const badge = badges.children.find(b => b.classList.contains('source-' + name.toLowerCase()));
+    assert.equal(badge.title, name);
+    assert.equal(badge.textContent, icon);
+  }
+  h.events.onAiState({ source: 'grok', key: 'grok|second', mood: 'working', ttl: 10000 });
+  assert.equal(badges.children.length, 5);
+  assert.equal(badges.children.find(b => b.classList.contains('source-grok')).textContent, 'Gr×2');
+}
+{
   // Walking only while idle, and it stops on its own.
   const h = harness();
   h.events.onWalk({ dir: 'left', ms: 1200 });
