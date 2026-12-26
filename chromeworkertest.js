@@ -33,6 +33,7 @@ async function run() {
   const find = id => tabs.find(tab => tab.id === id);
   let unavailable = false;
   const pageMessages = [];
+  const receivers = new Map();
   const chrome = {
     storage: {
       local: {
@@ -52,7 +53,10 @@ async function run() {
     tabs:{
       onUpdated:event(), onCreated:event(), onRemoved:event(), onAttached:event(), onReplaced:event(),
       async query() { return structuredClone(tabs); },
-      async sendMessage(id,message) { pageMessages.push([id,message.type]); },
+      async sendMessage(id,message,options) {
+        pageMessages.push([id,message.type]);
+        if (receivers.has(id)) return receivers.get(id)(message,options);
+      },
       async get(id) {
         if (unavailable || !find(id)) throw new Error('Tab unavailable');
         return { ...find(id) };
@@ -75,7 +79,7 @@ async function run() {
   };
   const script = name => readFileSync(join(__dirname, 'hooks', 'chrome', name), 'utf8');
   function startWorker() {
-    const context = vm.createContext({ chrome, URL, fetch, AbortController, crypto:require('node:crypto').webcrypto,
+    const context = vm.createContext({ chrome, URL, fetch, AbortController, TextEncoder, crypto:require('node:crypto').webcrypto,
       setTimeout, clearTimeout, importScripts: name => vm.runInContext(script(name), context, { filename:name }) });
     vm.runInContext(script('worker.js'), context, { filename:'worker.js' });
     return context;
@@ -105,6 +109,70 @@ async function run() {
   }
   let server, env;
   const waiting = () => vm.runInContext('bridge?.waiting', env);
+  async function testSinglePageChat() {
+    // This document started on /app. Chrome can keep the landing URL in
+    // sender.url after the address bar and location.href have both changed.
+    const landing = 'https://gemini.google.com/app';
+    const url = landing + '/234567890abcdef1';
+    const tab = {id:32,windowId:87,url:landing,groupId:-1};
+    tabs.push(tab);
+    const send = (message,frameId=0) => new Promise(resolve => chrome.runtime.onMessage.emit(
+      message,{ id:'test',frameId,tab:{...tab},url:landing },resolve));
+    let receive, label = '';
+    const location = new URL(landing);
+    const content = vm.createContext({
+      location,URL,TextEncoder,crypto:require('node:crypto').webcrypto,
+      navigator:{language:'en'},window:{addEventListener(){}},setTimeout,clearTimeout,
+      document:{body:{},querySelectorAll:() => !label ? [] : [{
+        closest:() => null, getClientRects:() => [{}], getAttribute:() => null, textContent:label
+      }]},
+      MutationObserver:class { observe() {} disconnect() {} },
+      chrome:{runtime:{id:'test',onMessage:{addListener(fn){ receive=fn; }},sendMessage:send}}
+    });
+    vm.runInContext(script('routes.js'),content);
+    vm.runInContext(script('project.js'),content);
+    let scans = 0;
+    receivers.set(tab.id,(message,options) => new Promise(resolve => {
+      if (message.type === 'pet-project-rescan') {
+        if (options.frameId !== 0 || Object.keys(message).length !== 1) return resolve(null);
+        scans++;
+      }
+      if (!receive(message,{id:'test'},resolve)) resolve(null);
+    }));
+    tab.url = location.href = url;
+    chrome.tabs.onUpdated.emit(tab.id,{url},tab);
+    const source = () => state.status?.sources?.findLast(([site]) => site === 'gemini')?.[1];
+    await until(() => state.status?.count === 7 && source() === 'none','SPA chat without label');
+    assert.equal(scans,1);
+    const nudge = {type:'pet-project',link:url,project:'Untrusted value'};
+    assert.equal(await send(nudge,1),false);
+    assert.equal(scans,1);
+    label = 'Test project';
+    assert.equal(await send(nudge),true);
+    await until(() => source() === 'auto','Fresh label from the top frame');
+    assert.equal(scans,2);
+    assert.equal(bridge.list().at(-1).project,label);
+    assert.ok(!JSON.stringify(state).includes('Untrusted value'));
+    const row = bridge.list().at(-1);
+    assert.equal(await jump(row),true);
+    assert.deepEqual(calls.splice(0),[['tab',tab.id],['window',tab.windowId]]);
+    // Reject mismatches and navigation between the scan and its reply.
+    receivers.set(tab.id,async () => ({link:url,tag:'wrong scope',project:'Wrong'}));
+    assert.equal(await send(nudge),false);
+    receivers.set(tab.id,async () => ({link:links[3],tag:'',project:'Wrong'}));
+    assert.equal(await send(nudge),false);
+    receivers.set(tab.id,async () => {
+      tab.pendingUrl = landing;
+      return {link:url,tag:'',project:'Wrong'};
+    });
+    assert.equal(await send(nudge),false);
+    assert.equal(bridge.list().at(-1).project,label);
+    assert.equal(await jump(row),false);
+    assert.deepEqual(calls,[]);
+    receivers.delete(tab.id);
+    closeTab(tab);
+    await until(() => state.status?.count === 6,'SPA chat removed');
+  }
   try {
     prefs.port = await new Promise((resolve,reject) => {
       server = startControlServer(0, () => assert.fail('Unexpected state event'), {
@@ -113,6 +181,7 @@ async function run() {
     });
     env = startWorker();
     await until(() => state.status?.count === 6, 'Six saved chats should be synced');
+    await testSinglePageChat();
     assert.deepEqual(bridge.list().map(row => row.link), links);
     assert.equal(new Set(bridge.list().map(row => row.source)).size,5);
     assert.ok(!JSON.stringify(bridge.list()).includes('private'));

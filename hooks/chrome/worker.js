@@ -46,6 +46,7 @@ class Bridge {
     this.hadTabs = !!state.hadTabs;
     this.probed = false;
     this.sent = new Map();
+    this.reads = new Map();
     this.rescan = true;
     // A URL proves the tab can be focused. Only a report from the current
     // top frame proves that the page's project labels have been checked.
@@ -75,6 +76,7 @@ class Bridge {
   changeSites(changes) {
     // Invalidate any pending label reads, even on a quick off/on cycle.
     this.allowed = new Set(this.allowed);
+    this.reads.clear();
     for (const site of sites) {
       const change = changes['allow.' + site];
       if (!change) continue;
@@ -105,6 +107,7 @@ class Bridge {
   }
 
   forget(tabId) {
+    this.reads.delete(tabId);
     this.sent.delete(tabId);
     this.checked.delete(tabId);
     if (this.names[tabId]) {
@@ -117,21 +120,68 @@ class Bridge {
     session.set({ names: this.names }).catch(() => {});
   }
 
+  // Only the worker may initiate this read. Do not use a rejected push's
+  // project value or permit it to choose a tab, URL, scope or destination.
+  async readProject(id) {
+    const expected = this.sent.get(id);
+    if (!expected || !this.allowed.has(expected.source)) return false;
+    const marker = {};
+    this.reads.set(id,marker);
+    const current = () => bridge === this && this.reads.get(id) === marker &&
+      this.sent.get(id)?.binding === expected.binding;
+    let timeout;
+    const expired = new Promise(resolve => {
+      timeout = setTimeout(() => {
+        if (current()) this.reads.delete(id);
+        resolve(null);
+      }, 3000);
+    });
+    try {
+      const before = await chrome.tabs.get(id);
+      if (!current() || before.id !== id || !same(expected,chat(before))) return false;
+      const reply = await Promise.race([
+        chrome.tabs.sendMessage(id,{type:'pet-project-rescan'},{frameId:0}), expired
+      ]);
+      if (!current() || reply?.link !== expected.link || typeof reply.project !== 'string' ||
+          reply.tag !== await PetChats.scopeTag(expected.scope)) return false;
+      const after = await chrome.tabs.get(id);
+      if (!current() || after.id !== id || !same(expected,chat(after))) return false;
+      return this.recordProject(id,expected,reply.project);
+    } catch { return false; }
+    finally {
+      clearTimeout(timeout);
+      if (this.reads.get(id) === marker) this.reads.delete(id);
+    }
+  }
+
   async setProject(message, sender) {
     if (sender.id !== chrome.runtime.id || sender.frameId !== 0 ||
         (sender.documentLifecycle && sender.documentLifecycle !== 'active')) return false;
     const selection = this.allowed;
-    if (!this.allows(sender.url)) return false;
+    if (!this.allows(sender.url) || !sender.tab || sender.tab.incognito) return false;
     const identity = chat(sender.tab);
-    if (!identity || !same(identity, route(sender.url)) || message.link !== identity.link) return false;
     const id = sender.tab.id;
+    if (!identity || !same(identity, route(sender.url))) {
+      // Single-page navigation can leave sender.url at the landing page.
+      // Treat this only as an invalidation for a known same-origin chat.
+      const expected = this.sent.get(id);
+      if (!expected || expected.link !== message.link || this.reads.has(id) ||
+          new URL(expected.link).origin !== new URL(sender.url).origin) return false;
+      return this.readProject(id);
+    }
+    if (message.link !== identity.link) return false;
     const fresh = await chrome.tabs.get(id);
     if (bridge !== this || selection !== this.allowed || !same(identity, chat(fresh))) return false;
+    this.reads.delete(id);
+    return this.recordProject(id,identity,message.project);
+  }
+
+  recordProject(id,identity,name) {
     if (!same(this.checked.get(id), identity)) {
       this.checked.set(id,identity);
       this.refresh();
     }
-    const project = projectName(message.project, this.token);
+    const project = projectName(name, this.token);
     if (project === this.names[id]?.project && same(identity, this.names[id])) return true;
     if (!project && !this.names[id]) return true;
     if (project) this.names[id] = { link: identity.link, scope: identity.scope, project };
@@ -183,21 +233,18 @@ class Bridge {
       for (const [id, identity] of this.checked) {
         if (!same(found.get(id),identity)) this.checked.delete(id);
       }
-      const rows = [];
+      const rows = [], scans = [];
       for (const tab of tabs) {
         const identity = found.get(tab.id);
         if (!identity) continue;
         if (bridge !== this || revision !== this.revision) return;
-        if (this.rescan) {
-          chrome.tabs.sendMessage(tab.id, { type: 'pet-project-rescan' }, { frameId: 0 }).catch(() => {});
-        }
+        if (this.rescan || !same(this.sent.get(tab.id),identity)) scans.push(tab.id);
         const group = await groups.get(tab.groupId);
         const project = group || this.names[tab.id]?.project || '';
         rows.push({ tab: tab.id, binding:identity.binding, source: identity.source, link: identity.link, project,
           projectSource: group ? 'group' : project ? 'auto' : 'none' });
       }
       if (bridge !== this || revision !== this.revision) return;
-      this.rescan = false;
       if (!rows.length && this.waiting) {
         // This cancellation is intentional. Do not re-arm the heartbeat
         // while the empty snapshot is being acknowledged.
@@ -217,6 +264,8 @@ class Bridge {
       }
       if (revision !== this.revision || bridge !== this) return;
       this.sent = found;
+      this.rescan = false;
+      for (const id of scans) void this.readProject(id);
       // Store only provider and evidence type in the options report.
       const sources = rows.map(({tab,source,project,projectSource}) => {
         let type = projectSource;
@@ -349,9 +398,9 @@ chrome.tabs.onUpdated.addListener((id, change, tab) => {
     }
     return;
   }
-  if (change.status === 'loading' && bridge.checked.delete(id)) bridge.refresh();
-  if ('url' in change || change.status === 'complete') {
-    if (route(tab.url)) chrome.tabs.sendMessage(id,{ type:'pet-project-rescan' },{frameId:0}).catch(() => {});
+  if (change.status === 'loading') {
+    bridge.reads.delete(id);
+    if (bridge.checked.delete(id)) bridge.refresh();
   }
   const identity = chat(tab);
   const old = bridge.sent.get(id) || bridge.names[id];
@@ -359,7 +408,10 @@ chrome.tabs.onUpdated.addListener((id, change, tab) => {
   if (old && !same(old, identity)) {
     bridge.forget(id);
     bridge.refresh();
-  } else if ('url' in change || 'groupId' in change || change.status === 'complete') bridge.refresh();
+  } else if ('url' in change || 'groupId' in change || change.status === 'complete') {
+    if (identity && ('url' in change || change.status === 'complete')) void bridge.readProject(id);
+    bridge.refresh();
+  }
 });
 function removed(id) {
   if (bridge && (bridge.sent.has(id) || bridge.names[id] || bridge.checked.has(id) || bridge.syncing)) {

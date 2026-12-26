@@ -40,6 +40,13 @@
     function same(a,b) {
       return !!(a && b && a.link === b.link && a.scope === b.scope);
     }
+    // The extension can check a scoped page response without passing the
+    // raw ChatGPT project ID or slug through the messaging channel.
+    async function scopeTag(scope) {
+      if (!scope) return '';
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(scope));
+      return Array.from(new Uint8Array(digest)).join('-');
+    }
     function chat(tab) {
       if (!tab || tab.incognito || !Number.isInteger(tab.id) || tab.id < 0) return null;
       const current = route(tab.url);
@@ -51,7 +58,7 @@
       if (token && value.includes(token)) return '';
       return /^(?:(?:项目|Project) #[0-9a-f]{8}|[\p{L}\p{N}][\p{L}\p{M}\p{N} ._+&()（）·'’-]{0,47})$/u.test(value) ? value : '';
     }
-    return { route, same, chat, projectName, patterns, provider };
+    return { route, same, chat, projectName, patterns, provider, scopeTag };
   })();
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else globalThis.PetChats = api;

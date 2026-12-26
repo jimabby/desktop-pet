@@ -87,14 +87,25 @@
   function schedule() {
     if (enabled && !timer) timer = setTimeout(check, 420);
   }
-  function check() {
+  function check(reply) {
     timer = null;
     if (!enabled) return;
     markProjectNavigation();
     const page = PetChats.route(location.href);
-    if (!page) { last = null; return; }
+    if (!page) { last = null; reply?.(null); return; }
     const project = detectedProject(page);
     const value = JSON.stringify([page.link,page.scope,project]);
+    if (reply) {
+      // A response to a top-frame request follows the current location
+      // even when this document was originally loaded at a new-chat URL.
+      const current = revision;
+      last = value;
+      PetChats.scopeTag(page.scope).then(tag => {
+        if (revision !== current || last !== value || !PetChats.same(page,PetChats.route(location.href))) return reply(null);
+        reply({link:page.link,tag,project});
+      }, () => reply(null));
+      return;
+    }
     if (value === last) return;
     last = value;
     try {
@@ -103,7 +114,7 @@
         .catch(() => { if (value === last) last = null; });
     } catch { observer.disconnect(); }
   }
-  function listen(on) {
+  function listen(on,reply) {
     enabled = !!on;
     last = null;
     clearTimeout(timer);
@@ -116,7 +127,7 @@
     }
     observer.observe(document.body, { childList:true, subtree:true, attributes:true,
       attributeFilter:['href','data-project-name','data-chat-id','data-conversation-id','aria-hidden','hidden'] });
-    check();
+    check(reply);
   }
   let revision = 0;
   function ready() {
@@ -125,11 +136,14 @@
       if (current === revision) listen(on);
     }).catch(() => {});
   }
-  chrome.runtime.onMessage.addListener(message => {
+  chrome.runtime.onMessage.addListener((message,sender,reply) => {
+    if (sender?.id !== chrome.runtime.id) return;
     if (!['pet-project-rescan','pet-project-off'].includes(message?.type)) return;
     // A delayed initial reply must not restart an observer just turned off.
     revision++;
-    listen(message.type === 'pet-project-rescan');
+    const scan = message.type === 'pet-project-rescan';
+    listen(scan,scan ? reply : undefined);
+    return scan;
   });
   ready();
   window.addEventListener('popstate',schedule);

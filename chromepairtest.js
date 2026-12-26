@@ -11,6 +11,10 @@ async function test(language) {
   fields.get('heading').textContent = heading;
   const form = {};
   const providers = ['chatgpt','claude','grok','gemini','deepseek'];
+  for (const name of ['ChatGPT','Claude','Grok','Gemini','DeepSeek']) {
+    const id = name.toLowerCase();
+    assert.ok(read('options.html').includes('id="' + id + '" aria-label="' + name + '" aria-describedby="' + id + 'State"'));
+  }
   const pause = async (site,off) => {
     const field = fields.get(site);
     field.checked = !off;
@@ -59,7 +63,7 @@ async function test(language) {
   const update = type => changed({status:{newValue:{count:1,named:0,sources:[['gemini',type]]}}},'session');
   update('pending');
   assert.equal(get('pending').hidden,false);
-  assert.equal(get('geminiState').textContent,ui('待刷新 1','refresh 1'));
+  assert.equal(get('geminiState').textContent,ui('待确认 1','pending 1'));
   update('none');
   assert.equal(get('pending').hidden,true);
   assert.equal(get('geminiState').textContent,ui('仅对话 1','chat only 1'));

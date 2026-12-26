@@ -8,7 +8,7 @@ if (!zh) {
     heading: 'Return to an AI chat',
     sitesLabel: 'Sites to include',
     sitesHint: 'Uncheck a site to stop project detection and remove its task cards. Your tabs stay open.',
-    pending: 'Still waiting for a page to report its project. If loading is complete, save drafts before refreshing that chat tab.',
+    pending: 'Still waiting for a page to report its project. Wait for the tab to load or uncheck and recheck its site. Reloading may lose an anonymous chat.',
     intro: 'Give a Chrome tab group the name of your project. Desktop Pet uses that name first, then an explicit project label from the site. Otherwise the project stays blank.',
     hint: 'Copy the local port and token from Desktop Pet settings under Advanced.',
     pair: 'Pair from local file',
@@ -49,7 +49,7 @@ function status(state) {
     }
     const types = state?.sources?.filter(row => row[0] === key).map(row => row[1]) || [];
     const details = [['group',label('标签组','group')],['auto',label('网页项目','page')],['code',label('项目代号','project code')],
-      ['none',label('仅对话','chat only')],['pending',label('待刷新','refresh')]]
+      ['none',label('仅对话','chat only')],['pending',label('待确认','pending')]]
       .map(([type,title]) => [types.filter(t => t === type).length,title])
       .filter(([count]) => count).map(([count,title]) => title + ' ' + count);
     value.textContent = enabled && state?.sources ? details.join(' · ') || label('未发现','Not found') : '';
