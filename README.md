@@ -459,13 +459,13 @@ supported destination. Don't include credentials in URLs. The default
 
 ### Chrome 原标签切换
 
-在 Chrome 扩展程序页用「加载已解压的扩展程序」选择本仓库的 [hooks/chrome](hooks/chrome) 目录。点击扩展图标，从桌宠「设置 → 高级」复制端口和本机令牌，保存并启用。刷新安装前已打开的 AI 对话。只在本地填写令牌，勿分享。
+在 Chrome 扩展程序页用「加载已解压的扩展程序」选择本仓库的 [hooks/chrome](hooks/chrome) 目录。在扩展程序的详情页打开「扩展程序选项」，选择「从本机文件配对」，打开桌宠用户数据目录中的 pet-connection.json。也可从桌宠「设置 → 高级」复制端口和本机令牌，保存并启用。勿上传或分享配对文件。刷新安装前已打开的 AI 对话。只在本地填写令牌，勿分享。
 
 桌宠识别 ChatGPT、Claude、Grok、Gemini、DeepSeek 的已保存对话。把不同网站的几个标签放进同一个命名标签组，就能按组名筛选。没有组名时，只尝试识别页面明确标出的项目或 ChatGPT 项目路径的短编号。无法识别时显示「仅对话」。短编号只帮助区分会话。点「回原标签」，扩展会检查标签页和对话地址是否仍然匹配。失效时请刷新任务列表。扩展面板显示各站的识别数和最近一次切回结果。
 
 ### Original Chrome tabs
 
-Load [hooks/chrome](hooks/chrome) as an unpacked extension in Chrome. Open the extension, enter the port and local token shown in Desktop Pet settings under Advanced, and enable the connection. Refresh existing chats once. The extension recognizes saved chats only. A named Chrome tab group takes precedence over an explicit page project. A ChatGPT project URL can supply a short project code. Unidentified chats stay ungrouped. The popup reports matches per provider and the last switch result.
+Load [hooks/chrome](hooks/chrome) as an unpacked extension in Chrome. In Extension options, choose **Pair from local file** and select the running pet’s private pet-connection.json in its user data directory. Never upload or share this file. Alternatively, enter the port and local token shown in Desktop Pet settings under Advanced and enable the connection. Refresh existing chats once. The extension recognizes saved chats only. A named Chrome tab group takes precedence over an explicit page project. A ChatGPT project URL can supply a short project code. Unidentified chats stay ungrouped. The popup reports matches per provider and the last switch result.
 
 When paired, Chrome sends the saved conversation URL without query or fragment, tab identifier, provider, project label and a random route revision to the local pet. No chat content or page titles are required. Incognito tabs are excluded. The token stays in extension-local storage. Disable and clear it in the popup. The app expires disconnected targets after 55 seconds. This optional connection works independently of process discovery.
 

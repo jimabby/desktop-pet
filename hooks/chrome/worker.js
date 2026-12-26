@@ -31,6 +31,7 @@ class Bridge {
     this.client = state.client;
     this.names = state.names || {};
     this.hadTabs = !!state.hadTabs;
+    this.probed = false;
     this.sent = new Map();
     this.rescan = true;
     this.revision = 0;
@@ -140,7 +141,11 @@ class Bridge {
         this.waiting = null;
         old.abort();
       }
-      if (rows.length || this.hadTabs) await request(this, 'sync', { tabs: rows }, controller);
+      // Verify the credentials once even when no matching chats are open.
+      if (rows.length || this.hadTabs || !this.probed) {
+        await request(this, 'sync', { tabs: rows }, controller);
+        this.probed = true;
+      }
       if (bridge !== this) return;
       if (this.hadTabs !== !!rows.length) {
         this.hadTabs = !!rows.length;
@@ -163,16 +168,17 @@ class Bridge {
   async focus(command) {
     const { tab, link, binding } = command;
     const original = this.sent.get(tab);
-    if (!original || original.link !== link || original.binding !== binding) return false;
+    const current = () => bridge === this && this.sent.get(tab)?.binding === binding;
+    if (!original || original.link !== link || !current()) return false;
     try {
       const target = await chrome.tabs.get(tab);
-      if (bridge !== this || !same(original, chat(target)) || !same(original, this.sent.get(tab))) return false;
+      if (!current() || !same(original, chat(target))) return false;
       // Never navigate, open a new URL, submit input or match by tab title.
       const active = await chrome.tabs.update(tab, { active: true });
-      if (bridge !== this || !same(original, chat(active)) || active.id !== tab) return false;
+      if (!current() || !same(original, chat(active)) || active.id !== tab) return false;
       await chrome.windows.update(active.windowId, { focused: true });
       const confirmed = await chrome.tabs.get(tab);
-      return bridge === this && confirmed.active && confirmed.windowId === active.windowId &&
+      return current() && confirmed.active && confirmed.windowId === active.windowId &&
         same(original,chat(confirmed)) && same(original,this.sent.get(tab));
     } catch { return false; }
   }
@@ -210,7 +216,7 @@ async function configure() {
   const previous = bridge;
   bridge = null;
   previous?.stop();
-  await session.remove('status');
+  await session.remove(['status','lastFocus']);
   const { enabled, port, token } = await local.get(['enabled', 'port', 'token']);
   const valid = enabled === true && Number.isInteger(port) && port > 0 && port <= 65535 &&
     typeof token === 'string' && /^[!-~]{1,512}$/.test(token);

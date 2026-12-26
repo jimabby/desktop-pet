@@ -17,6 +17,8 @@ button:hover { filter:brightness(0.94) }
 #error { color:#9e3526; font-size:13px }
 .actions { display:flex; flex-wrap:wrap; gap:8px; margin:16px 0 }
 small { display:block }
+#pair { width:100%; margin-bottom:5px }
+#path { overflow-wrap:anywhere }
 
 #report { padding:6px 12px; border-radius:0 0 12px 12px; background:white }
 #report div { display:flex; justify-content:space-between; gap:8px; padding:3px 0; font-weight:600 }

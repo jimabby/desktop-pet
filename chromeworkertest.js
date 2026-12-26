@@ -51,7 +51,7 @@ async function run() {
       async query() { return structuredClone(tabs); },
       async sendMessage() {},
       async get(id) {
-        if (unavailable) throw new Error('Tab unavailable');
+        if (unavailable || !find(id)) throw new Error('Tab unavailable');
         return { ...find(id) };
       },
       async update(id, change) {
@@ -71,20 +71,36 @@ async function run() {
     } }
   };
   const script = name => readFileSync(join(__dirname, 'hooks', 'chrome', name), 'utf8');
-  const env = vm.createContext({ chrome, URL, fetch, AbortController, crypto:require('node:crypto').webcrypto, setTimeout, clearTimeout,
-    importScripts: name => vm.runInContext(script(name), env, { filename:name }) });
+  function startWorker() {
+    const context = vm.createContext({ chrome, URL, fetch, AbortController, crypto:require('node:crypto').webcrypto,
+      setTimeout, clearTimeout, importScripts: name => vm.runInContext(script(name), context, { filename:name }) });
+    vm.runInContext(script('worker.js'), context, { filename:'worker.js' });
+    return context;
+  }
+  function closeTab(tab) {
+    const index = tabs.indexOf(tab);
+    assert.ok(index >= 0);
+    tabs.splice(index,1);
+    chrome.tabs.onRemoved.emit(tab.id, { windowId:tab.windowId, isWindowClosing:true });
+  }
+  function setToken(value) {
+    const oldValue = prefs.token;
+    prefs.token = value;
+    chrome.storage.onChanged.emit({ token:{ oldValue, newValue:value } }, 'local');
+  }
   const jump = row => bridge.jump(row.key, row.jumpId);
   const project = name => new Promise(resolve => chrome.runtime.onMessage.emit(
     { type:'pet-project', project:name, link:links[1] },
     { id:'test', frameId:0, tab:tabs[1], url:tabs[1].url }, resolve));
-  let server;
+  let server, env;
+  const waiting = () => vm.runInContext('bridge?.waiting', env);
   try {
     prefs.port = await new Promise((resolve,reject) => {
       server = startControlServer(0, () => assert.fail('Unexpected state event'), {
         browserBridge:bridge, getToken:() => token, onListen:resolve, onFatal:reject
       });
     });
-    vm.runInContext(script('worker.js'), env, { filename:'worker.js' });
+    env = startWorker();
     await until(() => state.status?.count === 6, 'Six saved chats should be synced');
     assert.deepEqual(bridge.list().map(row => row.link), links);
     assert.equal(new Set(bridge.list().map(row => row.source)).size,5);
@@ -116,7 +132,68 @@ async function run() {
     assert.ok(await project(''));
     await until(() => bridge.list()[1]?.projectSource === 'none', 'Cleared project label');
     assert.equal(await jump(rows[1]),false);
-    console.log('PASS Chrome worker + HTTP, five providers, same-name projects, exact tabs, stale scope and retry');
+    // A new service worker keeps session storage but has no in-memory bindings.
+    assert.ok(await project('宅院'));
+    await until(() => bridge.list()[1]?.project === '宅院' && waiting(), 'Project restored before restart');
+    const beforeRestart = bridge.list()[1], client = state.client;
+    vm.runInContext('bridge.stop(); bridge = null',env);
+    env = startWorker();
+    await until(() => state.status?.count === 6 && waiting(), 'Worker restarted');
+    assert.equal(state.client,client);
+    assert.equal(bridge.list().length,6);
+    assert.equal(bridge.list()[1].project,'宅院');
+    assert.equal(await jump(beforeRestart),false);
+    assert.deepEqual(calls,[]);
+
+    // Close and recreate the exact same URL and tab ID before the next sync.
+    // The old click must not follow the replacement into its new window.
+    const stale = bridge.list()[2], original = tabs[2];
+    closeTab(original);
+    const replacement = { ...original, active:false, windowId:42 };
+    tabs.splice(2,0,replacement);
+    chrome.tabs.onCreated.emit(replacement);
+    assert.equal(await jump(stale),false);
+    assert.deepEqual(calls,[]);
+    await until(() => bridge.list()[2]?.jumpId !== stale.jumpId && waiting(), 'Replacement gets a fresh binding');
+    const current = bridge.list()[2];
+    assert.equal(current.link,stale.link);
+    assert.equal(await jump(current),true);
+    assert.deepEqual(calls.splice(0), [['tab',12],['window',42]]);
+
+    // Leave only incognito and unsaved chats. Cancel the long poll and clear
+    // both the app's inventory and the extension's remembered project names.
+    // The app resolves jump() on receipt of the ack, before Chrome necessarily
+    // sees the HTTP response. Wait for a different request to be in flight.
+    const finishingFocus = waiting();
+    await until(() => waiting() && waiting() !== finishingFocus,'Long poll resumed after focus');
+    const pending = waiting();
+    for (const tab of tabs.slice(0,6)) closeTab(tab);
+    await until(() => state.status?.count === 0 && state.hadTabs === false, 'Last chat removed');
+    assert.equal(pending.signal.aborted,true);
+    assert.ok(!waiting());
+    assert.deepEqual(state.names,{});
+    assert.deepEqual(bridge.list(),[]);
+    assert.equal(await jump(current),false);
+    tabs.push(replacement);
+    chrome.tabs.onCreated.emit(replacement);
+    await until(() => state.status?.count === 1 && waiting(), 'Reopened chat restarts polling');
+    const reopened = bridge.list()[0];
+    assert.equal(reopened.link,current.link);
+    assert.equal(await jump(current),false);
+
+    // Exercise a real HTTP rejection and settings-driven reconnection without
+    // waiting for the worker's background retry interval.
+    setToken(randomUUID());
+    await until(() => state.status?.error === true, 'Invalid token rejected');
+    assert.deepEqual(bridge.list(),[]);
+    assert.ok(!waiting());
+    setToken(token);
+    await until(() => state.status?.count === 1 && waiting(), 'Connection recovered after re-pairing');
+    assert.equal(await jump(reopened),false);
+    assert.deepEqual(calls,[]);
+    assert.equal(await jump(bridge.list()[0]),true);
+    assert.deepEqual(calls.splice(0), [['tab',12],['window',42]]);
+    console.log('PASS Chrome worker + HTTP, five providers, same-name projects, exact tabs, stale scope, restart, close/reuse and re-pairing');
   } finally {
     prefs.enabled = false;
     chrome.storage.onChanged.emit?.({ enabled:{} },'local');
