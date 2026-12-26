@@ -26,6 +26,10 @@ small:not([hidden]) { display:block }
 
 #chats { background:#fff; border-radius:12px; border:1px solid #c6dfd1; margin-top:10px }
 #chats summary { cursor:pointer; font-weight:600; padding:9px 12px }
+#finder { padding:0 12px 4px }
+#findLabel { margin:0 0 4px }
+#matchCount:not(:empty) { margin-top:3px }
+#chatList > div[hidden] { display:none }
 #chatList { overflow-y:auto; max-height:235px; padding:0 8px }
 #chatList > div { display:flex; gap:4px; margin:4px 0 }
 #chatList button, #cancelNote { background:#eef6f0; color:#153f36; font-size:12px; padding:7px; flex:none }

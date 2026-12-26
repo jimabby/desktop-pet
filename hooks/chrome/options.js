@@ -9,6 +9,7 @@ if (!zh) {
     sitesLabel: 'Sites to include',
     chatsLabel: 'View projects and return to a chat',
     notePrivacy: 'Up to 20 characters. Labels stay in the extension for this browser session. Save a blank label to clear it.',
+    findLabel: 'Search by project, AI or label',
     saveNote: 'Save label', cancelNote: 'Cancel',
     sitesHint: 'Uncheck a site to stop project detection and remove its task cards. Your tabs stay open.',
     pending: 'A page has not confirmed its project. Check again or name the Chrome tab group. Reloading may lose an anonymous chat.',
@@ -79,16 +80,59 @@ function editNote(row, request) {
   note.focus();
   note.select();
 }
+// Search only the open list. Never send a query or choose a tab by name.
+const finder = el('finder'), query = el('findChat'), result = el('matchCount');
+const fold = text => text.normalize('NFKC').toLowerCase();
+let entries = [], single = null;
+function filterChats() {
+  const terms = fold(query.value).trim().split(/\s+/).filter(Boolean);
+  let count = 0;
+  single = null;
+  for (const {item, button, fields} of entries) {
+    item.hidden = !terms.every(t => fields.some(f => f.includes(t)));
+    if (!item.hidden && ++count === 1) single = button;
+  }
+  if (count !== 1 || !terms.length) single = null;
+  result.textContent = !terms.length ? '' : !count
+    ? label('没有匹配的对话，试试更短的关键词。','No matches. Try a shorter search.')
+    : count === 1 ? label('找到 1 个对话，按回车切回。','One match. Press Enter to return.')
+    : label('找到 ' + count + ' 个对话，点选一个。', count + ' matches. Choose a chat.');
+}
+query.oninput = () => {
+  closeEditor();
+  hint.textContent = '';
+  filterChats();
+};
+query.onkeydown = event => {
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return;
+  if (event.key === 'Escape' && query.value) {
+    event.preventDefault();
+    query.value = '';
+    query.oninput();
+  } else if (event.key === 'Enter') {
+    event.preventDefault();
+    if (single && editor.hidden && chats.open && !chats.hidden && !finder.hidden) single.click();
+  }
+};
 async function renderChats() {
   const request = ++listRequest;
   closeEditor();
   list.replaceChildren();
   hint.textContent = '';
-  if (!enabled || chats.hidden || !chats.open) return;
+  entries = [];
+  single = null;
+  result.textContent = '';
+  if (!enabled || chats.hidden || !chats.open) {
+    finder.hidden = true;
+    query.value = '';
+    return;
+  }
   let cards;
   try { cards = await chrome.runtime.sendMessage({type:'pet-chat-list'}); } catch {}
   if (request !== listRequest || !chats.open || chats.hidden) return;
   if (!Array.isArray(cards) || !cards.length) {
+    finder.hidden = true;
+    query.value = '';
     hint.textContent = label('列表更新中，请重新检查。','Updating. Check again in a moment.');
     return;
   }
@@ -107,7 +151,7 @@ async function renderChats() {
     action.textContent = label('回原标签','Return');
     button.append(project,detail,action);
     button.onclick = async () => {
-      if (request !== listRequest || button.disabled || !el(row.source).checked) return;
+      if (request !== listRequest || item.hidden || !chats.open || button.disabled || !el(row.source).checked) return;
       button.disabled = true;
       let ok = false;
       try { ok = await chrome.runtime.sendMessage({type:'pet-chat-focus',ticket:row.ticket}); } catch {}
@@ -123,7 +167,11 @@ async function renderChats() {
     const item = document.createElement('div');
     item.append(button,edit);
     list.append(item);
+    entries.push({item,button,fields:[row.project, names[row.source], row.note, '#' + row.suffix].filter(Boolean).map(fold)});
   }
+  finder.hidden = !entries.length;
+  if (finder.hidden) query.value = '';
+  filterChats();
 }
 chats.ontoggle = renderChats;
 document.addEventListener?.('visibilitychange', () => { if (document.hidden) { chats.open = false; void renderChats(); } });

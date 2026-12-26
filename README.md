@@ -479,6 +479,8 @@ Load [hooks/chrome](hooks/chrome) as an unpacked extension in Chrome. In Extensi
 
 When paired, Chrome sends the saved conversation URL without query or fragment, tab identifier, provider, project label and a random route revision to the local pet. No chat content or page titles are required. Incognito tabs are excluded. The token stays in extension-local storage. Disable and clear it in the popup. The app expires disconnected targets after 55 seconds. This optional connection works independently of process discovery.
 
+Search the open list by project, AI name, label or chat suffix. Combine words like “Gemini Map” to narrow the list. Press Enter when one conversation matches, or click a card when several do. Escape clears the search. Searches stay in the open panel and disappear when you close the list.
+
 For several chats in one group, choose **Label** beside each chat to add a short name such as “Map draft” or “Dialogue”. Save a blank label to clear it. **Last switch** marks the most recent successful return. Labels stay in the extension for the browser session, including when the popup closes. Closing a tab, changing its conversation or project, pausing the site, disconnecting, or restarting the browser clears the corresponding labels. The extension never sends them to the pet or AI sites.
 
 ### ChatGPT, Claude, Grok, Gemini and DeepSeek in a browser

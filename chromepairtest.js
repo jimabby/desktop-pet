@@ -28,16 +28,16 @@ async function test(language) {
   const get = id => fields.get(id);
   const actions = [];
   const prefs = {};
-  let note = '';
+  let note = '', extra = [], returns = [];
   const chrome = { runtime:{async sendMessage(m){
-    if (m.type==='pet-chat-list') return [{source:'gemini',type:'group',suffix:'19abcd',project:'北街',ticket:'example',note,recent:true}];
+    if (m.type==='pet-chat-list') return [{source:'gemini',type:'group',suffix:'19abcd',project:'北街',ticket:'example',note,recent:true},...extra];
     if (m.type==='pet-chat-note') {
       assert.equal(m.ticket,'example');
       if (m.text === '<bad>') return false;
       note = m.text;
       return true;
     }
-    if (m.type==='pet-chat-focus') { assert.equal(m.ticket,'example'); return true; }
+    if (m.type==='pet-chat-focus') { returns.push(m.ticket); return true; }
     assert.equal(m.type,'pet-check-sites'); return true;
   }}, i18n:{getUILanguage:() => language}, storage:{
     local:{
@@ -49,7 +49,7 @@ async function test(language) {
     onChanged:{addListener(callback) { changed = callback; }}
   }};
   vm.runInNewContext(read('options.js'),{
-    document:{ createElement:() => ({setAttribute(k,v){this[k]=v;},append(...children) { this.children = children; }}),
+    document:{ createElement:() => ({click(){ this.onclick(); },setAttribute(k,v){this[k]=v;},append(...children) { this.children = children; }}),
       getElementById:get, documentElement:{}, querySelector:() => form },
     navigator:{language:language.startsWith("zh") ? "en-US" : "zh-CN"}, chrome
   });
@@ -112,6 +112,58 @@ async function test(language) {
   assert.equal(get('note').value,'');
   assert.equal(pair()[0].children[0].textContent,'「白塔」 北街');
   assert.ok(!JSON.stringify(prefs).includes('白塔'));
+  assert.deepEqual(returns,['example']);
+  extra = providers.map((source,i) => ({source,type:'auto',suffix:'11de0'+i,project:'北街',ticket:'peer'+i,note:i===1?'白塔':'红桥'}));
+  await get('chats').ontoggle();
+  const q = get('findChat'), find = text => { q.value = text; q.oninput(); };
+  const press = (key='Enter',options={}) => q.onkeydown({key,preventDefault(){},...options});
+  const visible = () => get('chatList').children.filter(item => !item.hidden);
+  assert.equal(get('finder').hidden,false);
+  assert.equal(visible().length,6);
+  find('北街 白塔');
+  assert.equal(visible().length,2);
+  press();
+  assert.deepEqual(returns,['example']);
+  find('  ＧｅＭｉＮｉ　 白塔  北街 ');
+  assert.equal(visible().length,1);
+  press('Enter',{isComposing:true});
+  press('Enter',{keyCode:229});
+  press('Enter',{repeat:true});
+  assert.deepEqual(returns,['example']);
+  press();
+  assert.deepEqual(returns,['example','example']);
+  await new Promise(resolve=>setImmediate(resolve));
+  find('#11DE01');
+  assert.equal(visible().length,1);
+  press();
+  assert.equal(returns.at(-1),'peer1');
+  await new Promise(resolve=>setImmediate(resolve));
+  find('Claude 红桥');
+  assert.equal(visible().length,0);
+  press();
+  assert.equal(returns.length,3);
+  assert.ok(get('matchCount').textContent.includes(ui('没有匹配','No matches')));
+  find('Gemini 红桥');
+  assert.equal(visible().length,1);
+  await pair()[0].onclick();
+  assert.equal(returns.length,3);
+  press('Escape');
+  assert.equal(visible().length,6);
+  assert.equal(q.value,'');
+  extra = [];
+  await get('chats').ontoggle();
+  press();
+  assert.equal(returns.length,3);
+  find('白塔');
+  get('chats').open=false;
+  await get('chats').ontoggle();
+  press();
+  assert.equal(returns.length,3);
+  assert.equal(q.value,'');
+  assert.equal(get('finder').hidden,true);
+  get('chats').open=true;
+  await get('chats').ontoggle();
+  console.log('PASS chat search, ambiguous names, Chinese input, exact ticket and clearing',language);
   pair()[1].onclick();
   assert.equal(get('note').value,'白塔');
   get('note').value='';
