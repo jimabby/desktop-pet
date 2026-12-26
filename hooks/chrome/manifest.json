@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Desktop Pet · AI Tabs",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "minimum_chrome_version": "106",
   "description": "Group saved AI chats by project and return to their original tabs from Desktop Pet.",
   "incognito": "not_allowed",

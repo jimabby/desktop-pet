@@ -237,7 +237,7 @@ async function configure() {
   bridge = null;
   previous?.stop();
   await session.remove(['status','lastFocus']);
-  const { enabled, port, token } = await local.get(['enabled', 'port', 'token']);
+  const { enabled, port, token, pairingId } = await local.get(['enabled', 'port', 'token', 'pairingId']);
   const valid = enabled === true && Number.isInteger(port) && port > 0 && port <= 65535 &&
     typeof token === 'string' && /^[!-~]{1,512}$/.test(token);
   if (previous?.hadTabs && (!valid || previous.port !== port || previous.token !== token)) {
@@ -249,14 +249,20 @@ async function configure() {
         if (!tab.incognito) chrome.tabs.sendMessage(tab.id,{type:'pet-project-off'},{frameId:0}).catch(() => {});
       }
     }
-    await session.remove(['names','hadTabs','lastFocus']);
+    await session.remove(['names','hadTabs','lastFocus','client']);
+    await local.remove('pairingId');
     return;
   }
   const state = await session.get(['client','names','hadTabs']);
-  if (!state.client) {
-    state.client = crypto.randomUUID();
-    await session.set({ client: state.client });
-  }
+  // A Chrome extension reload discards session storage. Reuse only this
+  // pairing's random id so our first sync replaces the old rows immediately.
+  // Names, links, click bindings and tab ids never enter persistent storage.
+  const validId = value => typeof value === 'string' &&
+    /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value);
+  const client = validId(pairingId) ? pairingId : validId(state.client) ? state.client : crypto.randomUUID();
+  if (client !== pairingId) await local.set({ pairingId:client });
+  if (client !== state.client) await session.set({ client });
+  state.client = client;
   bridge = new Bridge(port, token, state);
   bridge.refresh(0);
 }

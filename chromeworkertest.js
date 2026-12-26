@@ -36,7 +36,9 @@ async function run() {
     storage: {
       local: {
         async setAccessLevel(o) { assert.equal(o.accessLevel, 'TRUSTED_CONTEXTS'); },
-        async get() { return { ...prefs }; }
+        async get() { return { ...prefs }; },
+        async set(data) { Object.assign(prefs,structuredClone(data)); },
+        async remove(key) { delete prefs[key]; }
       },
       session: {
         async get() { return structuredClone(state); },
@@ -190,6 +192,20 @@ async function run() {
     assert.equal(reopened.link,current.link);
     assert.equal(await jump(current),false);
 
+    // An extension update clears storage.session even with the pet running.
+    // There must be exactly one live card, with a fresh click binding.
+    vm.runInContext('bridge.stop(); bridge = null',env);
+    for (const key of Object.keys(state)) delete state[key];
+    env = startWorker();
+    await until(() => state.status?.count === 1 && waiting(), 'Extension reloaded');
+    assert.equal(state.client,client);
+    assert.deepEqual(Object.keys(prefs).sort(),['enabled','pairingId','port','token']);
+    assert.equal(bridge.list().length,1);
+    assert.equal(await jump(reopened),false);
+    const afterReload = bridge.list()[0];
+    assert.equal(afterReload.link,reopened.link);
+    assert.notEqual(afterReload.jumpId,reopened.jumpId);
+
     // Exercise a real HTTP rejection and settings-driven reconnection without
     // waiting for the worker's background retry interval.
     setToken(randomUUID());
@@ -202,7 +218,13 @@ async function run() {
     assert.deepEqual(calls,[]);
     assert.equal(await jump(bridge.list()[0]),true);
     assert.deepEqual(calls.splice(0), [['tab',12],['window',42]]);
-    console.log('PASS Chrome worker + HTTP, five providers, same-name projects, exact tabs, stale scope, restart, close/reuse and re-pairing');
+    prefs.enabled = false;
+    chrome.storage.onChanged.emit({enabled:{}},'local');
+    await vm.runInContext('configured',env);
+    assert.equal(prefs.pairingId,undefined);
+    assert.equal(state.client,undefined);
+    assert.deepEqual(bridge.list(),[]);
+    console.log('PASS Chrome worker + HTTP, five providers, same-name projects, exact tabs, stale scope, restart, extension update, close/reuse and re-pairing');
   } finally {
     prefs.enabled = false;
     chrome.storage.onChanged.emit?.({ enabled:{} },'local');
