@@ -1,11 +1,12 @@
 'use strict';
 const el = id => document.getElementById(id);
-const zh = /^zh\b/i.test(navigator.language);
+const zh = /^zh\b/i.test(chrome.i18n?.getUILanguage?.() || navigator.language);
 const label = (a, b) => zh ? a : b;
 if (!zh) {
   document.documentElement.lang = 'en';
   const english = {
     heading: 'Return to an AI chat',
+    pending: 'Still waiting for a page to report its project. If loading is complete, save drafts before refreshing that chat tab.',
     intro: 'Give a Chrome tab group the name of your project. Desktop Pet uses that name first, then an explicit project label from the site. Otherwise the project stays blank.',
     hint: 'Copy the local port and token from Desktop Pet settings under Advanced.',
     pair: 'Pair from local file',
@@ -33,16 +34,18 @@ function status(state) {
     if (state.error) text = label('未连上桌宠，请检查桌宠、端口和令牌。', 'Check that Desktop Pet is running and the port and token match.');
     else if (!state.count) text = label('已连接桌宠，请打开已保存的 AI 对话。', 'Connected. Open a saved AI conversation.');
     else text = label('已连接 · ' + state.count + ' 个对话，' + state.named + ' 个有项目名',
-      'Connected · ' + state.count + ' chats, ' + state.named + ' with a project');
+      'Connected · ' + state.count + (state.count === 1 ? ' chat, ' : ' chats, ') + state.named + ' with a project');
   }
   const report = el('report');
   report.replaceChildren();
+  el('pending').hidden = !enabled || !state?.sources?.some(([,type]) => type === 'pending');
   report.hidden = !enabled || !state?.sources?.length;
   if (!report.hidden) for (const [key,name] of Object.entries(names)) {
     const types = state.sources.filter(row => row[0] === key).map(row => row[1]);
     const row = document.createElement('div');
     const value = document.createElement('span');
-    const details = [['group',label('标签组','group')],['auto',label('网页项目','page')],['none',label('仅对话','chat only')]]
+    const details = [['group',label('标签组','group')],['auto',label('网页项目','page')],['code',label('项目代号','project code')],
+      ['none',label('仅对话','chat only')],['pending',label('待刷新','refresh')]]
       .map(([type,title]) => [types.filter(t => t === type).length,title])
       .filter(([count]) => count).map(([count,title]) => title + ' ' + count);
     value.textContent = details.join(' · ') || label('未发现','Not found');

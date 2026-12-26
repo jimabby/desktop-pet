@@ -105,7 +105,16 @@ async function run() {
     assert.deepEqual(bridge.list().map(row => row.link), links);
     assert.equal(new Set(bridge.list().map(row => row.source)).size,5);
     assert.ok(!JSON.stringify(bridge.list()).includes('private'));
+    assert.equal(state.status.sources[0][1], 'group');
+    assert.equal(state.status.sources[1][1], 'pending');
+    assert.ok(await project(''));
+    await until(() => state.status.sources[1][1] === 'none', 'Page checked, no project');
+    assert.ok(await project('Project #abcdef12'));
+    await until(() => state.status.sources[1][1] === 'code', 'Code is not a real project name');
+    const named = state.status.named;
     assert.ok(await project('宅院'));
+    await until(() => state.status.named === named + 1 && state.status.sources[1][1] === 'auto', 'Verified project name');
+    assert.ok(!JSON.stringify(state.status).includes('宅院'));
     await until(() => bridge.list()[1]?.projectSource === 'auto', 'Automatic project label');
     const rows = bridge.list();
     assert.equal(rows[1].project,'宅院');

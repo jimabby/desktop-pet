@@ -3,7 +3,7 @@
 // The isolated content script never receives an app token or a destination.
 // Keep this detector in sync with the standalone userscript.
 (() => {
-  const zh = /^zh\b/i.test(navigator.language);
+  const zh = /^zh\b/i.test(chrome.i18n?.getUILanguage?.() || navigator.language);
   const source = location.hostname === 'chatgpt.com' || location.hostname === 'chat.openai.com' ? 'chatgpt' : '';
   // BEGIN PROJECT DETECTION
   // Read explicit project labels only. Generic titles, workspace names,
@@ -12,7 +12,8 @@
   const projectFields = ['[data-project-name]', '[data-testid="project-name"]',
     '[data-test-id="project-name"]', '[data-testid="project-title"]'];
   const projectLinks = ['a[href^="/project/"]', 'a[href^="/projects/"]',
-    'a[href^="/g/g-p-"][href$="/project"]', 'a[href^="/u/"][href*="/project/"]'];
+    'a[href^="/g/g-p-"][href$="/project"]', 'a[href^="/g/g-p-"][href$="/project/"]',
+    'a[href^="/u/"][href*="/project/"]', 'a[href^="/u/"][href*="/projects/"]'];
   const crumbs = ['[aria-label="breadcrumb" i]', '[aria-label="面包屑"]',
     '[data-testid="breadcrumb"]', '[data-testid="project-breadcrumb"]'];
   const projectSelector = [
@@ -110,7 +111,7 @@
     observer.disconnect();
     if (!enabled) return;
     observer.observe(document.body, { childList:true, subtree:true, attributes:true,
-      attributeFilter:['data-project-name','data-chat-id','data-conversation-id','aria-hidden','hidden'] });
+      attributeFilter:['href','data-project-name','data-chat-id','data-conversation-id','aria-hidden','hidden'] });
     check();
   }
   chrome.runtime.onMessage.addListener(message => {

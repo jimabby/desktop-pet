@@ -34,6 +34,9 @@ class Bridge {
     this.probed = false;
     this.sent = new Map();
     this.rescan = true;
+    // A URL proves the tab can be focused. Only a report from the current
+    // top frame proves that the page's project labels have been checked.
+    this.checked = new Map();
     this.revision = 0;
   }
 
@@ -54,6 +57,7 @@ class Bridge {
 
   forget(tabId) {
     this.sent.delete(tabId);
+    this.checked.delete(tabId);
     if (this.names[tabId]) {
       delete this.names[tabId];
       this.saveNames();
@@ -72,6 +76,10 @@ class Bridge {
     const id = sender.tab.id;
     const fresh = await chrome.tabs.get(id);
     if (bridge !== this || !same(identity, chat(fresh))) return false;
+    if (!same(this.checked.get(id), identity)) {
+      this.checked.set(id,identity);
+      this.refresh();
+    }
     const project = projectName(message.project, this.token);
     if (project === this.names[id]?.project && same(identity, this.names[id])) return true;
     if (!project && !this.names[id]) return true;
@@ -120,6 +128,9 @@ class Bridge {
         if (!same(found.get(Number(id)), this.names[id])) { delete this.names[id]; changed = true; }
       }
       if (changed) this.saveNames();
+      for (const [id, identity] of this.checked) {
+        if (!same(found.get(id),identity)) this.checked.delete(id);
+      }
       const rows = [];
       for (const tab of tabs) {
         const identity = found.get(tab.id);
@@ -153,8 +164,17 @@ class Bridge {
       }
       if (revision !== this.revision || bridge !== this) return;
       this.sent = found;
-      this.status({ count: rows.length, named: rows.filter(row => row.project).length,
-        sources: rows.map(({source,projectSource}) => [source,projectSource]) });
+      // Store only provider and evidence type in the options report.
+      const sources = rows.map(({tab,source,project,projectSource}) => {
+        let type = projectSource;
+        if (type !== 'group') {
+          if (!same(this.checked.get(tab),found.get(tab))) type = 'pending';
+          else if (/^(项目|Project) #[0-9a-f]{8}$/.test(project)) type = 'code';
+        }
+        return [source,type];
+      });
+      const named = sources.filter(([,type]) => type === 'group' || type === 'auto').length;
+      this.status({ count: rows.length, named, sources });
       if (rows.length && !this.waiting) void this.wait();
     } catch {
       this.status({ error: true });
@@ -260,6 +280,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 });
 chrome.tabs.onUpdated.addListener((id, change, tab) => {
   if (!bridge || tab.incognito) return;
+  if (change.status === 'loading' && bridge.checked.delete(id)) bridge.refresh();
   if ('url' in change || change.status === 'complete') {
     if (route(tab.url)) chrome.tabs.sendMessage(id,{ type:'pet-project-rescan' },{frameId:0}).catch(() => {});
   }
@@ -272,7 +293,7 @@ chrome.tabs.onUpdated.addListener((id, change, tab) => {
   } else if ('url' in change || 'groupId' in change || change.status === 'complete') bridge.refresh();
 });
 function removed(id) {
-  if (bridge && (bridge.sent.has(id) || bridge.names[id] || bridge.syncing)) {
+  if (bridge && (bridge.sent.has(id) || bridge.names[id] || bridge.checked.has(id) || bridge.syncing)) {
     bridge.forget(id);
     bridge.refresh();
   }

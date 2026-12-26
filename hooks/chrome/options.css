@@ -16,7 +16,8 @@ button:hover { filter:brightness(0.94) }
 :focus-visible { outline:2px solid #4e8871; outline-offset:2px }
 #error { color:#9e3526; font-size:13px }
 .actions { display:flex; flex-wrap:wrap; gap:8px; margin:16px 0 }
-small { display:block }
+small:not([hidden]) { display:block }
+#pending { padding:8px; color:#744019; background:#fff4df; border-radius:8px }
 #pair { width:100%; margin-bottom:5px }
 #path { overflow-wrap:anywhere }
 

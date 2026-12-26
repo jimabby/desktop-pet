@@ -96,7 +96,8 @@
   const projectFields = ['[data-project-name]', '[data-testid="project-name"]',
     '[data-test-id="project-name"]', '[data-testid="project-title"]'];
   const projectLinks = ['a[href^="/project/"]', 'a[href^="/projects/"]',
-    'a[href^="/g/g-p-"][href$="/project"]', 'a[href^="/u/"][href*="/project/"]'];
+    'a[href^="/g/g-p-"][href$="/project"]', 'a[href^="/g/g-p-"][href$="/project/"]',
+    'a[href^="/u/"][href*="/project/"]', 'a[href^="/u/"][href*="/projects/"]'];
   const crumbs = ['[aria-label="breadcrumb" i]', '[aria-label="面包屑"]',
     '[data-testid="breadcrumb"]', '[data-testid="project-breadcrumb"]'];
   const projectSelector = [
@@ -405,7 +406,7 @@
   });
   observer.observe(document.body, {
     childList: true, subtree: true, attributes: true,
-    attributeFilter: ['aria-label', 'aria-hidden', 'aria-disabled', 'disabled', 'hidden', 'role', 'data-testid', 'data-test-id']
+    attributeFilter: ['href', 'aria-label', 'aria-hidden', 'aria-disabled', 'disabled', 'hidden', 'role', 'data-testid', 'data-test-id']
   });
   setInterval(check, 1000);
   window.addEventListener('popstate', check);

@@ -75,7 +75,9 @@ function tab(hostname, pathname, {
     window, document, location, navigator: {language: zh ? 'zh-CN' : 'en-US'},
     crypto: {randomUUID: () => String(++tabs).padStart(12, '0')},
     Date: {now: () => clock}, console: {warn: line => warnings.push(line)},
-    MutationObserver: class { observe() {} },
+    MutationObserver: class {
+      observe(_body, options) { assert.ok(options.attributeFilter.includes('href')); }
+    },
     setInterval(fn) { check = fn; },
     setTimeout(fn, ms) { timers.set(++next, [clock + ms, fn]); return next; },
     clearTimeout(id) { timers.delete(id); },
@@ -334,9 +336,23 @@ assert.equal(scoped.last().project, saved.project, 'project short code must not 
 scoped.header(['Street Scene', {selector:'header a[href^="/g/g-p-"][href$="/project"]', href:'/g/g-p-abcdef-test/project'}]);
 scoped.advance(8000);
 assert.equal(scoped.last().project, 'Street Scene');
+scoped.header(['Town Square', {selector:'header a[href^="/g/g-p-"][href$="/project/"]', href:'/g/g-p-abcdef-test/project/'}]);
+scoped.advance(8000);
+assert.equal(scoped.last().project, 'Town Square');
 scoped.header(['Wrong project', {href:'/g/g-p-000000-test/project'}]);
 scoped.advance(8000);
 assert.equal(scoped.last().project, saved.project);
+const accountChat = tab('gemini.google.com', '/u/2/app/0123456789abcdef');
+const accountLink = 'header a[href^="/u/"][href*="/projects/"]';
+accountChat.header(['街坊', {selector:accountLink, href:'/u/2/projects/abcdef/'}]);
+accountChat.start();
+assert.equal(accountChat.last().project, '街坊');
+for (const href of ['/u/1/projects/abcdef/', '/u/2/projects/abcdef/?key=secret']) {
+  accountChat.header(['Wrong project', {selector:accountLink, href}]);
+  accountChat.advance(8000);
+  assert.equal(accountChat.last().projectSource, 'none');
+}
+assert.doesNotMatch(JSON.stringify(accountChat.messages), /Wrong project|projects\/|secret/);
 const ordinaryGPT = tab('chatgpt.com', '/g/g-lovely-world/c/' + a);
 ordinaryGPT.start();
 assert.equal(ordinaryGPT.last().projectSource, 'none');
@@ -440,4 +456,50 @@ queued.advance(9000);
 queued.manualDone();
 queued.requests[0].onload({status: 200});
 assert.deepEqual(queued.messages.map(message => message.event), ['busy', 'done']);
-console.log('Web task tests passed (five simulated providers, automatic and manual status, local tracker).');
+// Run the Chrome content script too. Only the href changes on this header
+// node, so the observer must invalidate its name when it leaves this project.
+async function checkChromeProject() {
+  const content = readFileSync(require.resolve('./hooks/chrome/project.js'), 'utf8');
+  const messages = [];
+  let mutate, runCheck, href = '/g/g-p-abcdef-test/project/';
+  const field = {
+    textContent: 'Street Scene',
+    closest: selector => selector === 'a[href]' ? field : null,
+    getAttribute: key => key === 'href' ? href : null,
+    getClientRects: () => [{}]
+  };
+  vm.runInNewContext(content, {
+    PetChats:require('./hooks/chrome/routes.js'),
+    location:new URL('https://chatgpt.com/g/g-p-abcdef-test/c/' + a),
+    navigator:{language:'en-US'}, window:{ addEventListener() {} },
+    document:{ body:{}, querySelectorAll(selector) {
+      return selector.split(',').includes('header a[href^="/g/g-p-"][href$="/project/"]') ? [field] : [];
+    } },
+    chrome:{ i18n:{ getUILanguage:() => 'zh-CN' }, runtime:{
+      onMessage:{ addListener() {} },
+      async sendMessage(message) {
+        if (message.type === 'pet-project') messages.push(message);
+        return true;
+      }
+    } },
+    MutationObserver:class {
+      constructor(callback) { this.callback = callback; }
+      observe(_body, options) {
+        mutate = name => { if (options.attributeFilter.includes(name)) this.callback(); };
+      }
+      disconnect() {}
+    },
+    setTimeout(fn) { runCheck = fn; return 1; }, clearTimeout() {}
+  });
+  await Promise.resolve();
+  assert.equal(messages[0].project,'Street Scene');
+  href = '/g/g-p-000000-other/project/';
+  mutate('href');
+  assert.equal(typeof runCheck,'function');
+  runCheck();
+  assert.match(messages[1].project,/^项目 #[0-9a-f]{8}$/);
+  assert.doesNotMatch(JSON.stringify(messages), /abcdef|000000-other|g-p-/);
+}
+checkChromeProject().then(() => {
+  console.log('Web task tests passed (five simulated providers, automatic and manual status, local tracker, Chrome project changes).');
+}).catch(error => { console.error(error); process.exitCode = 1; });
