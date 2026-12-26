@@ -467,6 +467,8 @@ supported destination. Don't include credentials in URLs. The default
 
 桌宠识别 ChatGPT、Claude、Grok、Gemini、DeepSeek 的已保存对话。把不同网站的几个标签放进同一个命名标签组，就能按组名筛选。没有组名时，只尝试识别页面明确标出的项目或 ChatGPT 项目路径的短编号。无法识别时显示「仅对话」。短编号只帮助区分会话。点「回原标签」，扩展会检查标签页和对话地址是否仍然匹配。失效时请刷新任务列表。扩展面板显示各站的识别数和最近一次切回结果。
 
+同一个标签组里有几段对话时，点每行右边的「备注」，给它起个短名，例如「地图草稿」和「人物对白」。清空后保存即可删除。「上次切回」标出最近一次成功切换的标签。备注只在本次浏览器会话的扩展里显示，关闭弹窗后仍可用。关闭原标签、切换对话或项目、暂停该站点、断开配对或重启浏览器都会清除相应备注。备注不会发给桌宠或 AI 网站。
+
 ### Original Chrome tabs
 
 **Choose your sites before pairing.** In the extension’s **Sites to include** list, ChatGPT, Claude, Grok, Gemini and DeepSeek are checked by default. Uncheck any site to stop checking that site for project labels, clear its cached projects and cards, and reject clicks from its old cards. Tabs stay open. Rechecking a site scans its open saved conversations. Your choices stay in this Chrome profile across restarts and re-pairing.
@@ -476,6 +478,8 @@ Each switch covers every account on that site in this Chrome profile. Keep perso
 Load [hooks/chrome](hooks/chrome) as an unpacked extension in Chrome. In Extension options, choose **Pair from local file** and select the running pet’s private pet-connection.json in its user data directory. Never upload or share this file. Alternatively, enter the port and local token shown in Desktop Pet settings under Advanced and enable the connection. Expand “View projects and return to a chat” to check the provider, project source and chat suffix. Select an entry to return to the original tab. The list closes when hidden. Renaming a group or changing a chat invalidates old buttons. “Open · no chat link” means there is no address for an individual chat. Use “Check chats and projects again” without reloading tabs. “Pending” means the page has not reported a scan yet. When a conversation opens, the extension checks the current chat and project in the original tab. Try unchecking and rechecking the site if it remains pending. Reloading can lose an anonymous chat. The extension never reloads the page. “Chat only” means the scan found no explicit project. Short codes are listed separately and do not count as names. A random local pairing ID lets Chrome replace old task cards after a browser restart or extension update. Disabling the connection clears it. The extension recognizes saved chats only. A named Chrome tab group takes precedence over an explicit page project. A ChatGPT project URL can supply a short project code. Unidentified chats stay ungrouped. The popup reports matches per provider and the last switch result.
 
 When paired, Chrome sends the saved conversation URL without query or fragment, tab identifier, provider, project label and a random route revision to the local pet. No chat content or page titles are required. Incognito tabs are excluded. The token stays in extension-local storage. Disable and clear it in the popup. The app expires disconnected targets after 55 seconds. This optional connection works independently of process discovery.
+
+For several chats in one group, choose **Label** beside each chat to add a short name such as “Map draft” or “Dialogue”. Save a blank label to clear it. **Last switch** marks the most recent successful return. Labels stay in the extension for the browser session, including when the popup closes. Closing a tab, changing its conversation or project, pausing the site, disconnecting, or restarting the browser clears the corresponding labels. The extension never sends them to the pet or AI sites.
 
 ### ChatGPT, Claude, Grok, Gemini and DeepSeek in a browser
 

@@ -15,6 +15,13 @@
     <details id="chats" hidden>
       <summary id="chatsLabel">查看项目并切回对话</summary>
       <div id="chatList"></div>
+      <div id="noteEditor" hidden>
+        <label id="noteLabel" for="note"></label>
+        <input id="note" maxlength="20" autocomplete="off" spellcheck="false" aria-describedby="notePrivacy">
+        <small id="notePrivacy">最多 20 个字。备注只在本次浏览器会话的扩展里显示。留空保存可清除。</small>
+        <button type="button" id="saveNote">保存备注</button>
+        <button type="button" id="cancelNote">取消</button>
+      </div>
       <small id="chatHint" role="status"></small>
     </details>
     <fieldset id="sites" disabled aria-describedby="sitesHint">

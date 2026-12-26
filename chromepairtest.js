@@ -6,7 +6,8 @@ const assert = require('node:assert/strict');
 async function test(language) {
   const read = file => fs.readFileSync(__dirname + '/hooks/chrome/' + file, 'utf8');
   const fields = new Map([...read('options.html').matchAll(/ id="([^"]+)"/g)]
-    .map(([,id]) => [id,{ children:[], replaceChildren(){this.children=[];}, append(x){ this.children.push(x); }, textContent:'', value:'' }]));
+    .map(([,id]) => [id,{ children:[], replaceChildren(){this.children=[];}, append(x){ this.children.push(x); },
+      focus(){}, select(){}, textContent:'', value:'' }]));
   const heading = read('options.html').match(/<h1 id="heading">([^<]+)</)[1];
   fields.get('heading').textContent = heading;
   const form = {};
@@ -27,8 +28,15 @@ async function test(language) {
   const get = id => fields.get(id);
   const actions = [];
   const prefs = {};
+  let note = '';
   const chrome = { runtime:{async sendMessage(m){
-    if (m.type==='pet-chat-list') return [{source:'gemini',type:'group',suffix:'19abcd',project:'北街',ticket:'example'}];
+    if (m.type==='pet-chat-list') return [{source:'gemini',type:'group',suffix:'19abcd',project:'北街',ticket:'example',note,recent:true}];
+    if (m.type==='pet-chat-note') {
+      assert.equal(m.ticket,'example');
+      if (m.text === '<bad>') return false;
+      note = m.text;
+      return true;
+    }
     if (m.type==='pet-chat-focus') { assert.equal(m.ticket,'example'); return true; }
     assert.equal(m.type,'pet-check-sites'); return true;
   }}, i18n:{getUILanguage:() => language}, storage:{
@@ -41,7 +49,8 @@ async function test(language) {
     onChanged:{addListener(callback) { changed = callback; }}
   }};
   vm.runInNewContext(read('options.js'),{
-    document:{ createElement:() => ({append(name,detail) { this.value = [name,detail.textContent]; }}), getElementById:get, documentElement:{}, querySelector:() => form },
+    document:{ createElement:() => ({setAttribute(k,v){this[k]=v;},append(...children) { this.children = children; }}),
+      getElementById:get, documentElement:{}, querySelector:() => form },
     navigator:{language:language.startsWith("zh") ? "en-US" : "zh-CN"}, chrome
   });
   assert.equal(get('heading').textContent,language.startsWith('zh') ? '切回 AI 对话' : 'Return to an AI chat');
@@ -83,16 +92,40 @@ async function test(language) {
   assert.equal(get('chatList').children.length,0);
   get('chats').open=true;
   await get('chats').ontoggle();
-  const card = get('chatList').children[0];
-  assert.equal(card.value[0].textContent,'北街');
-  assert.ok(card.value[1].includes('Gemini') && card.value[1].includes('#19abcd'));
+  const pair = () => get('chatList').children[0].children;
+  const [card, edit] = pair();
+  const [name, detail] = card.children;
+  assert.equal(name.textContent,'北街');
+  assert.ok(detail.textContent.includes('Gemini') && detail.textContent.includes('#19abcd'));
+  assert.ok(detail.textContent.includes(ui('上次切回','Last switch')));
   await card.onclick();
   assert.ok(get('chatHint').textContent.includes(ui('切回原标签','original tab')));
+  assert.ok(edit['aria-label'].includes('Gemini #19abcd'));
+  edit.onclick();
+  assert.equal(get('noteEditor').hidden,false);
+  get('note').value='<bad>';
+  await get('saveNote').onclick();
+  assert.ok(get('chatHint').textContent.includes(ui('未保存','Could not save')));
+  get('note').value=' 白塔 ';
+  await get('saveNote').onclick();
+  assert.equal(get('noteEditor').hidden,true);
+  assert.equal(get('note').value,'');
+  assert.equal(pair()[0].children[0].textContent,'「白塔」 北街');
+  assert.ok(!JSON.stringify(prefs).includes('白塔'));
+  pair()[1].onclick();
+  assert.equal(get('note').value,'白塔');
+  get('note').value='';
+  await get('saveNote').onclick();
+  assert.equal(pair()[0].children[0].textContent,'北街');
+  pair()[1].onclick();
+  get('note').value='unsaved';
   get('port').value = 7889;
   await pause('gemini',true);
   assert.equal(get('port').value,7889);
   assert.equal(prefs['allow.gemini'],false);
   assert.equal(get('chats').open,false);
+  assert.equal(get('noteEditor').hidden,true);
+  assert.equal(get('note').value,'');
   assert.equal(get('chatList').children.length,0);
   assert.equal(get('geminiState').textContent,ui('已暂停','Paused'));
   update('pending');

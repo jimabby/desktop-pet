@@ -8,6 +8,8 @@ if (!zh) {
     heading: 'Return to an AI chat',
     sitesLabel: 'Sites to include',
     chatsLabel: 'View projects and return to a chat',
+    notePrivacy: 'Up to 20 characters. Labels stay in the extension for this browser session. Save a blank label to clear it.',
+    saveNote: 'Save label', cancelNote: 'Cancel',
     sitesHint: 'Uncheck a site to stop project detection and remove its task cards. Your tabs stay open.',
     pending: 'A page has not confirmed its project. Check again or name the Chrome tab group. Reloading may lose an anonymous chat.',
     landing: 'Site open, but the link does not identify a chat. Open a conversation with its own URL. Home and sign-in pages do not create task cards.',
@@ -36,8 +38,50 @@ function focused(target) {
 // replies if the page is hidden, a site is paused, or a later scan wins.
 const chats = el('chats'), list = el('chatList'), hint = el('chatHint');
 let listRequest = 0;
+const editor = el('noteEditor'), note = el('note');
+function closeEditor() {
+  editor.hidden = true;
+  note.value = '';
+  el('noteLabel').textContent = '';
+  el('saveNote').onclick = null;
+  el('saveNote').disabled = false;
+}
+el('cancelNote').onclick = () => { closeEditor(); hint.textContent = ''; };
+note.onkeydown = event => {
+  if (event.isComposing) return;
+  if (event.key === 'Enter') el('saveNote').click();
+  if (event.key === 'Escape') el('cancelNote').click();
+};
+function editNote(row, request) {
+  if (request !== listRequest || !el(row.source).checked) return;
+  closeEditor();
+  hint.textContent = '';
+  editor.hidden = false;
+  el('noteLabel').textContent = names[row.source] + ' #' + row.suffix + label(' 的备注',' label');
+  note.value = row.note || '';
+  const save = el('saveNote');
+  save.onclick = async function submit() {
+    if (request !== listRequest || editor.hidden || save.disabled || !el(row.source).checked) return;
+    save.disabled = true;
+    const text = note.value.trim();
+    let ok = false;
+    try { ok = await chrome.runtime.sendMessage({type:'pet-chat-note',ticket:row.ticket,text}); } catch {}
+    if (request !== listRequest || save.onclick !== submit) return;
+    save.disabled = false;
+    if (!ok) {
+      hint.textContent = label('未保存。请用简短的文字或数字，也可重新检查对话。','Could not save. Use a short name or check the chat again.');
+      return;
+    }
+    await renderChats();
+    if (request + 1 === listRequest)
+      hint.textContent = text ? label('已保存到本次会话。','Saved for this session.') : label('备注已清除。','Label cleared.');
+  };
+  note.focus();
+  note.select();
+}
 async function renderChats() {
   const request = ++listRequest;
+  closeEditor();
   list.replaceChildren();
   hint.textContent = '';
   if (!enabled || chats.hidden || !chats.open) return;
@@ -55,9 +99,10 @@ async function renderChats() {
     const button = document.createElement('button');
     button.type = 'button';
     const project = document.createElement('strong');
-    project.textContent = row.project || names[row.source];
+    project.textContent = (row.note ? '「' + row.note + '」 ' : '') + (row.project || names[row.source]);
     const detail = document.createElement('small');
-    detail.textContent = (row.project ? names[row.source] + ' · ' : '') + origins[row.type] + ' · #' + row.suffix;
+    detail.textContent = (row.project ? names[row.source] + ' · ' : '') + origins[row.type] + ' · #' + row.suffix +
+      (row.recent ? label(' · 上次切回',' · Last switch') : '');
     const action = document.createElement('span');
     action.textContent = label('回原标签','Return');
     button.append(project,detail,action);
@@ -70,7 +115,14 @@ async function renderChats() {
       if (!ok) hint.textContent = label('对话或项目已变化，请重新检查。','Chat or project changed. Check again.');
       else { button.disabled = false; hint.textContent = label('已切回原标签。','Returned to original tab.'); }
     };
-    list.append(button);
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.textContent = row.note ? label('修改','Edit') : label('备注','Label');
+    edit.setAttribute('aria-label', edit.textContent + ' ' + names[row.source] + ' #' + row.suffix);
+    edit.onclick = () => editNote(row,request);
+    const item = document.createElement('div');
+    item.append(button,edit);
+    list.append(item);
   }
 }
 chats.ontoggle = renderChats;

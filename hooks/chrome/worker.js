@@ -8,6 +8,11 @@ const session = chrome.storage.session;
 const local = chrome.storage.local;
 let bridge;
 
+// A short label belongs to a particular tab in this browser session.
+// A restarted worker must confirm the same chat, scope and project before
+// displaying it. Don't store another copy of the chat URL or group title.
+const noteTag = row => PetChats.scopeTag(JSON.stringify([row.link,row.scope,row.groupId,row.project]));
+
 // Never expose the token to the scripts that identify a project's name.
 let configured = local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 
@@ -43,6 +48,7 @@ class Bridge {
     this.token = token;
     this.client = state.client;
     this.names = state.names || {};
+    this.notes = state.notes || {};
     this.hadTabs = !!state.hadTabs;
     this.probed = false;
     this.sent = new Map();
@@ -74,6 +80,7 @@ class Bridge {
       if (!this.allows(identity.link)) { delete this.names[id]; changed = true; }
     }
     if (changed) this.saveNames();
+    this.removeNotes(Object.keys(this.notes).filter(id => !this.allowed.has(this.notes[id].source)));
     this.rescan = true;
   }
 
@@ -114,6 +121,7 @@ class Bridge {
     this.reads.delete(tabId);
     this.landing.delete(tabId);
     this.sent.delete(tabId);
+    if (this.notes[tabId]) this.removeNotes([tabId]);
     this.listVersion = crypto.randomUUID();
     this.checked.delete(tabId);
     if (this.names[tabId]) {
@@ -124,6 +132,16 @@ class Bridge {
 
   saveNames() {
     session.set({ names: this.names }).catch(() => {});
+  }
+
+  removeNotes(ids) {
+    if (!ids.length) return;
+    for (const id of ids) delete this.notes[id];
+    this.saveNotes().catch(() => {});
+  }
+
+  saveNotes() {
+    return Object.keys(this.notes).length ? session.set({notes:this.notes}) : session.remove('notes');
   }
 
   // Only the worker may initiate this read. Do not use a rejected push's
@@ -263,6 +281,14 @@ class Bridge {
           projectSource: group ? 'group' : project ? 'auto' : 'none' });
       }
       if (bridge !== this || revision !== this.revision) return;
+      const stale = [];
+      for (const [id,note] of Object.entries(this.notes)) {
+        const row = found.get(Number(id));
+        if (row && row.ticket === this.sent.get(Number(id))?.ticket) continue;
+        if (!row || row.source !== note.source || note.tag !== await noteTag(row)) stale.push(id);
+      }
+      if (bridge !== this || revision !== this.revision) return;
+      this.removeNotes(stale);
       if (!rows.length && this.waiting) {
         // This cancellation is intentional. Do not re-arm the heartbeat
         // while the empty snapshot is being acknowledged.
@@ -313,9 +339,47 @@ class Bridge {
   // Opt-in popup view. Never send URLs, raw tab IDs or page text. Group
   // titles and random tickets live in this worker, not in the status report.
   cards() {
-    return [...this.sent.values()].map(({source, link, ticket, project, type}) => ({
-      source, suffix:link.slice(-6), ticket, type, project:type === 'pending' ? '' : project
+    return [...this.sent].map(([id,{source, link, ticket, project, type}]) => ({
+      source, suffix:link.slice(-6), ticket, type, project:type === 'pending' ? '' : project,
+      note:this.notes[id]?.label || '', recent:this.lastTicket === ticket
     }));
+  }
+
+  async setNote(ticket, text) {
+    if (typeof ticket !== 'string' || typeof text !== 'string' || text.length > 20) return false;
+    const label = projectName(text, this.token);
+    if (!label && text.trim()) return false;
+    for (const [tab,row] of this.sent) {
+      if (row.ticket !== ticket) continue;
+      const current = () => bridge === this && this.sent.get(tab)?.ticket === ticket;
+      const tag = await noteTag(row);
+      if (!current() || !await this.verifyCard(tab,row,current) || !current()) return false;
+      const previous = this.notes[tab];
+      if (label) this.notes[tab] = {source:row.source,label,tag};
+      else delete this.notes[tab];
+      const pending = this.notes[tab];
+      try {
+        await this.saveNotes();
+        return current() && this.notes[tab] === pending;
+      } catch {
+        if (current() && this.notes[tab] === pending) {
+          if (previous) this.notes[tab] = previous;
+          else delete this.notes[tab];
+        }
+        return false;
+      }
+    }
+    return false;
+  }
+
+  async verifyCard(tab,original,current) {
+    const target = await chrome.tabs.get(tab);
+    if (!current() || !same(original,chat(target)) || target.groupId !== original.groupId) return false;
+    const group = target.groupId >= 0
+      ? projectName((await chrome.tabGroups.get(target.groupId)).title, this.token) : '';
+    if (!current() || (group || this.names[tab]?.project || '') !== original.project) return false;
+    const fresh = await chrome.tabs.get(tab);
+    return current() && fresh.groupId === original.groupId && same(original,chat(fresh));
   }
 
   async returnToCard(ticket) {
@@ -339,23 +403,21 @@ class Bridge {
       (!command.ticket || this.sent.get(tab)?.ticket === command.ticket);
     if (!original || original.link !== link || !current()) return false;
     try {
-      const target = await chrome.tabs.get(tab);
-      if (!current() || !same(original, chat(target))) return false;
       if (command.ticket) {
-        if (target.groupId !== original.groupId) return false;
-        const group = target.groupId >= 0
-          ? projectName((await chrome.tabGroups.get(target.groupId)).title, this.token) : '';
-        if (!current() || (group || this.names[tab]?.project || '') !== original.project) return false;
-        const fresh = await chrome.tabs.get(tab);
-        if (!current() || fresh.groupId !== original.groupId || !same(original,chat(fresh))) return false;
+        if (!await this.verifyCard(tab,original,current) || !current()) return false;
+      } else {
+        const target = await chrome.tabs.get(tab);
+        if (!current() || !same(original, chat(target))) return false;
       }
       // Never navigate, open a new URL, submit input or match by tab title.
       const active = await chrome.tabs.update(tab, { active: true });
       if (!current() || !same(original, chat(active)) || active.id !== tab) return false;
       await chrome.windows.update(active.windowId, { focused: true });
       const confirmed = await chrome.tabs.get(tab);
-      return current() && confirmed.active && confirmed.windowId === active.windowId &&
+      const ok = current() && confirmed.active && confirmed.windowId === active.windowId &&
         same(original,chat(confirmed)) && same(original,this.sent.get(tab));
+      if (ok) this.lastTicket = original.ticket;
+      return ok;
     } catch { return false; }
   }
 
@@ -402,11 +464,12 @@ async function configure() {
   }
   if (!valid) {
     if (previous) await stopObservers(patterns).catch(() => {});
-    await session.remove(['names','hadTabs','lastFocus','client']);
+    await session.remove(['names','notes','hadTabs','lastFocus','client']);
     await local.remove('pairingId');
     return;
   }
-  const state = await session.get(['client','names','hadTabs']);
+  if (previous) await session.remove('notes');
+  const state = await session.get(['client','names','notes','hadTabs']);
   // A Chrome extension reload discards session storage. Reuse only this
   // pairing's random id so our first sync replaces the old rows immediately.
   // Names, links, click bindings and tab ids never enter persistent storage.
@@ -434,10 +497,11 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
 });
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
-  if (message?.type === 'pet-chat-list' || message?.type === 'pet-chat-focus') {
+  if (['pet-chat-list','pet-chat-focus','pet-chat-note'].includes(message?.type)) {
     configured.then(() => {
       if (!bridge || sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('options.html') ||
           sender.tab?.incognito || (sender.frameId != null && sender.frameId !== 0)) return false;
+      if (message.type === 'pet-chat-note') return bridge.setNote(message.ticket,message.text);
       return message.type === 'pet-chat-list' ? bridge.cards() : bridge.returnToCard(message.ticket);
     }).then(reply, () => reply(false));
     return true;

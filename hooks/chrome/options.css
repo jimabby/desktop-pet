@@ -27,11 +27,15 @@ small:not([hidden]) { display:block }
 #chats { background:#fff; border-radius:12px; border:1px solid #c6dfd1; margin-top:10px }
 #chats summary { cursor:pointer; font-weight:600; padding:9px 12px }
 #chatList { overflow-y:auto; max-height:235px; padding:0 8px }
-#chatList button { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:2px 6px; width:100%; text-align:left; border-radius:7px; background:#eef6f0; color:#153f36; margin:4px 0 }
+#chatList > div { display:flex; gap:4px; margin:4px 0 }
+#chatList button, #cancelNote { background:#eef6f0; color:#153f36; font-size:12px; padding:7px; flex:none }
+#chatList button:first-child { flex:1; min-width:0; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:2px 6px; text-align:left; font-size:14px }
 #chatList button:disabled { opacity:0.6 }
 #chatList strong { overflow-wrap:anywhere }
-#chatList small { grid-row:2; font-weight:400 }
-#chatList span { grid-row:1/3; grid-column:2; color:#175b47; font-size:12px }
+#chatList small { grid-row:2; grid-column:1/-1; font-weight:400 }
+#chatList span { grid-row:1; grid-column:2; color:#175b47; font-size:12px }
+#noteEditor { padding:0 12px }
+#noteEditor small { margin:4px 0 }
 #chatHint { margin:4px 12px 8px }
 #sites { margin:14px 0 8px; padding:0 12px 10px; border:1px solid #c6dfd1; border-radius:12px; background:white }
 #sites legend { font-weight:600; padding:0 6px }
