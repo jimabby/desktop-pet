@@ -206,12 +206,12 @@ class Bridge {
   // Only the worker may initiate this read. Do not use a rejected push's
   // project value or permit it to choose a tab, URL, scope or destination.
   async readProject(id) {
-    const expected = this.sent.get(id);
+    const expected = this.sent.get(id) || this.checked.get(id);
     if (!expected || expected.guest || !this.allowed.has(expected.source)) return false;
     const marker = {};
     this.reads.set(id,marker);
     const current = () => bridge === this && this.reads.get(id) === marker &&
-      this.sent.get(id)?.binding === expected.binding;
+      (expected.access === 'blocked' ? this.checked.get(id) === expected : this.sent.get(id)?.binding === expected.binding);
     let timeout;
     const expired = new Promise(resolve => {
       timeout = setTimeout(() => {
@@ -229,7 +229,7 @@ class Bridge {
           reply.tag !== await PetChats.scopeTag(expected.scope)) return false;
       const after = await chrome.tabs.get(id);
       if (!current() || after.id !== id || !same(expected,chat(after))) return false;
-      return this.recordProject(id,expected,reply.project);
+      return this.recordProject(id,expected,reply.project,reply.access);
     } catch { return false; }
     finally {
       clearTimeout(timeout);
@@ -248,7 +248,7 @@ class Bridge {
     if (!identity || !same(identity, route(sender.url))) {
       // Single-page navigation can leave sender.url at the landing page.
       // Treat this only as an invalidation for a known same-origin chat.
-      const expected = this.sent.get(id);
+      const expected = this.sent.get(id) || this.checked.get(id);
       if (!expected || expected.link !== message.link || this.reads.has(id) ||
           new URL(expected.link).origin !== new URL(sender.url).origin) return false;
       return this.readProject(id);
@@ -257,15 +257,17 @@ class Bridge {
     const fresh = await chrome.tabs.get(id);
     if (bridge !== this || selection !== this.allowed || !same(identity, chat(fresh))) return false;
     this.reads.delete(id);
-    return this.recordProject(id,identity,message.project);
+    return this.recordProject(id,identity,message.project,message.access);
   }
 
-  recordProject(id,identity,name) {
-    if (!same(this.checked.get(id), identity)) {
-      this.checked.set(id,identity);
+  recordProject(id,identity,name,signal) {
+    const access = signal === 'blocked' || signal === 'ready' ? signal : 'page';
+    if (!same(this.checked.get(id),identity) || this.checked.get(id).access !== access) {
+      if (access === 'blocked') this.forget(id);
+      this.checked.set(id,{source:identity.source,link:identity.link,scope:identity.scope,access});
       this.refresh();
     }
-    const project = projectName(name, this.token);
+    const project = access === 'blocked' ? '' : projectName(name, this.token);
     if (project === this.names[id]?.project && same(identity, this.names[id])) return true;
     if (!project && !this.names[id]) return true;
     if (project) this.names[id] = { link: identity.link, scope: identity.scope, project };
@@ -299,10 +301,17 @@ class Bridge {
         const identity = chat(tab);
         if (!identity) {
           if (!tab.incognito && !tab.pendingUrl && Number.isInteger(tab.id) && tab.id >= 0 && this.allows(tab.url))
-            landing.set(tab.id, {source:provider(tab.url)});
+            landing.set(tab.id, {source:provider(tab.url),blocked:PetChats.gated(tab.url)});
           continue;
         }
         if (!this.allowed.has(identity.source)) continue;
+        const check = this.checked.get(tab.id);
+        if (check?.access === 'blocked' && same(check,identity)) {
+          landing.set(tab.id,{source:identity.source,blocked:true,checked:true});
+          continue;
+        }
+        identity.target = identity.guest ? 'guest' :
+          !tab.discarded && tab.status !== 'loading' && same(check,identity) && check.access === 'ready' ? 'ready' : 'page';
         if (identity.guest ? guests++ >= 128 : saved++ >= 128) continue;
         // Bind clicks to this observed route, including private project
         // scope. Only the random revision leaves the extension.
@@ -334,7 +343,7 @@ class Bridge {
       }
       if (changed) this.saveNames();
       for (const [id, identity] of this.checked) {
-        if (!same(found.get(id),identity)) this.checked.delete(id);
+        if (!landing.get(id)?.checked && !same(found.get(id),identity)) this.checked.delete(id);
       }
       const rows = [], guestTabs = [], scans = [];
       for (const tab of tabs) {
@@ -399,8 +408,10 @@ class Bridge {
         this.listVersion = crypto.randomUUID();
       this.sent = found;
       this.landing = landing;
+      const retryBlocked = this.rescan;
       this.rescan = false;
       for (const id of scans) void this.readProject(id);
+      for (const [id,item] of landing) if (item.checked && retryBlocked) void this.readProject(id);
       // A group controls the display name, but its presence proves nothing
       // about a site's own project. Keep only the evidence category for the
       // second signal. Neither that label nor a tab id belongs in status.
@@ -419,7 +430,9 @@ class Bridge {
       });
       const named = sources.filter(([,type]) => type === 'group' || type === 'auto').length;
       const openSites = [...new Set([...landing.values()].map(item => item.source))];
-      this.status({ count: found.size, named, sources, openSites, listVersion:this.listVersion, guestAccepted:accepted });
+      const blocked = [...new Set([...landing.values()].filter(item=>item.blocked).map(item=>item.source))];
+      const targets = [...found.values()].map(row=>[row.source,row.target]);
+      this.status({ count: found.size, named, sources, targets, blocked, openSites, listVersion:this.listVersion, guestAccepted:accepted });
       if (hasTabs && !this.waiting) void this.wait();
     } catch {
       this.status({ error: true });
@@ -453,7 +466,7 @@ class Bridge {
     const groups = new Map();
     for (const row of this.sent.values()) if (row.type === 'group' && !groups.has(row.groupId))
       groups.set(row.groupId,row.ticket);
-    return [...this.sent].map(([id,{source, link, ticket, project, type, binding, groupId, pageType}]) => {
+    return [...this.sent].map(([id,{source, link, ticket, project, type, binding, groupId, pageType, target}]) => {
       const note = this.notes[id];
       const rule = type === 'group' && this.follows[groupId];
       const automatic = !!rule && !note?.workset && note?.excluded !== rule.id;
@@ -462,7 +475,7 @@ class Bridge {
         ...(type === 'group' && { groupKey:groups.get(groupId), pageType }),
         ...(rule && { following:rule.folder,automatic }),
         ...(note?.step && { step:note.step, done:!!note.done }),
-        source, suffix:type === 'guest' ? binding.slice(0,6) : link.slice(-6), ticket, type, project:type === 'pending' ? '' : project,
+        source, target, suffix:type === 'guest' ? binding.slice(0,6) : link.slice(-6), ticket, type, project:type === 'pending' ? '' : project,
         note:note?.label || '', workset:automatic ? rule.folder : note?.workset || '',
         editId:note?.editId || '', recent:this.lastTicket === ticket
       };
@@ -523,6 +536,7 @@ class Bridge {
       if (tab.groupId !== anchor.groupId || !this.allows(tab.url)) continue;
       const actual = chat(tab);
       if (!actual || actual.guest) continue;
+      if (this.checked.get(tab.id)?.access==='blocked' && same(this.checked.get(tab.id),actual)) continue;
       const old = this.sent.get(tab.id);
       if (old?.groupId !== anchor.groupId || !same(old,actual) || !expected.has(old.ticket)) return false;
       count++;

@@ -82,6 +82,19 @@
     return (zh ? '项目 #' : 'Project #') + (hint >>> 0).toString(16).padStart(8, '0');
   }
   // END PROJECT DETECTION
+  // Only presence and visibility of controls. Never read their values,
+  // accessible names, titles, message text or challenge contents.
+  function accessKind() {
+    const shown = selector => {
+      const node = document.querySelector?.(selector);
+      return !!node?.getClientRects().length && !node.closest('[hidden],[inert],[aria-hidden="true"]') &&
+        node.checkVisibility?.({visibilityProperty:true,opacityProperty:true}) !== false;
+    };
+    if (PetChats.gated(location.href) ||
+        shown('#challenge-form,#challenge-running,#challenge-stage,[data-testid="login-form"],form input[type="password"],input[autocomplete="one-time-code"],iframe[src*="challenges.cloudflare.com/"]')) return 'blocked';
+    if (shown('#prompt-textarea,rich-textarea [contenteditable="true"],[data-testid="chat-input"],[data-testid="chat-input-box"],main textarea:not([disabled]),form textarea:not([disabled]),[role="textbox"][contenteditable="true"],.ProseMirror[contenteditable="true"]')) return 'ready';
+    return 'page';
+  }
   let last, timer, enabled = false;
   const observer = new MutationObserver(schedule);
   function schedule() {
@@ -93,8 +106,9 @@
     markProjectNavigation();
     const page = PetChats.route(location.href);
     if (!page) { last = null; reply?.(null); return; }
-    const project = detectedProject(page);
-    const value = JSON.stringify([page.link,page.scope,project]);
+    const access = accessKind();
+    const project = access === 'blocked' ? '' : detectedProject(page);
+    const value = JSON.stringify([page.link,page.scope,project,access]);
     if (reply) {
       // A response to a top-frame request follows the current location
       // even when this document was originally loaded at a new-chat URL.
@@ -102,14 +116,14 @@
       last = value;
       PetChats.scopeTag(page.scope).then(tag => {
         if (revision !== current || last !== value || !PetChats.same(page,PetChats.route(location.href))) return reply(null);
-        reply({link:page.link,tag,project});
+        reply({link:page.link,tag,project,access});
       }, () => reply(null));
       return;
     }
     if (value === last) return;
     last = value;
     try {
-      chrome.runtime.sendMessage({type:'pet-project',link:page.link,project})
+      chrome.runtime.sendMessage({type:'pet-project',link:page.link,project,access})
         .then(ok => { if (!ok && value === last) last = null; })
         .catch(() => { if (value === last) last = null; });
     } catch { observer.disconnect(); }
@@ -126,7 +140,7 @@
       return;
     }
     observer.observe(document.body, { childList:true, subtree:true, attributes:true,
-      attributeFilter:['href','data-project-name','data-chat-id','data-conversation-id','aria-hidden','hidden'] });
+      attributeFilter:['href','data-project-name','data-chat-id','data-conversation-id','aria-hidden','hidden','contenteditable','disabled','inert'] });
     check(reply);
   }
   let revision = 0;

@@ -8,6 +8,8 @@ if (!zh) {
     heading: 'Return to an AI chat',
     sitesLabel: 'Sites to include',
     chatsLabel: 'View projects and return to a chat',
+    returnHint: 'Chat means a chat link and input were found. Page only brings back the tab. Select a workset, then an AI to switch across sites.',
+    gates: 'Sign-in and verification pages are excluded. Complete the check on the site yourself. The extension never signs in or reloads the page.',
     peekLabel: 'Show local tab titles this time',
     peekHint: 'Cleared when hidden or closed. Excludes guest titles. Never saved or shared with the pet.',
     worksetLabel: 'Workset · group chats across AIs',
@@ -202,6 +204,8 @@ for (const [key,chip] of taskChips) chip.onclick = () => {
 let sourceScope = '', sourceOptions = [], worksetOptions = [];
 const sourceLabels = {
   '':label('全部来源与归类','All sources and assignments'),
+  ready:label('回对话 · 已检测到输入区','Chat · input detected'),
+  page:label('回页面 · 对话待确认','Page · chat unconfirmed'),
   auto:label('网页已识别项目名','Site project name detected'),
   code:label('网页只有项目代号','Project code only'),
   none:label('网页未检出项目名','No site project name found'),
@@ -213,6 +217,8 @@ const sourceLabels = {
   unassigned:label('未进工作集','No workset')
 };
 const sourceHelp = {
+  ready:label('独立对话地址和可见输入区均已检测到。切回时再次核对标签和地址。','Both a chat link and a visible input were found. Returning checks the original tab and address again.'),
+  page:label('仅确认原标签地址，无法确认对话是否可用。可重新检查，无须刷新网页。','Only the tab address is known. Check again without reloading to see whether the conversation is available.'),
   auto:label('只看网页明确标注项目名的对话。已分组的卡片仍优先显示 Chrome 组名。','Show only chats with a site project name. Grouped cards still show the Chrome group name.'),
   code:label('代号只帮助区分项目，网页未提供可用的项目名。','A short code distinguishes projects when a site label is unavailable.'),
   none:label('网页检查已完成，未找到明确的项目名。','The page was checked. No explicit project name was found.'),
@@ -222,7 +228,7 @@ const sourceHelp = {
 };
 function showSources() {
   for (const [key,title] of Object.entries(sourceLabels)) {
-    if (key && key !== 'auto' && key !== sourceScope && !entries.some(e => e.origins.includes(key))) continue;
+    if (key && key !== 'auto' && key !== 'ready' && key !== sourceScope && !entries.some(e => e.origins.includes(key))) continue;
     const option = document.createElement('option');
     option.value = key;
     sourceFilter.append(option);
@@ -549,7 +555,10 @@ async function renderChats() {
       (position ? ' · ' + position : '') +
       (row.recent ? label(' · 上次切回',' · Last switch') : '');
     const action = document.createElement('span');
-    action.textContent = label('回原标签','Return');
+    const target = row.type === 'guest' ? 'guest' : row.target === 'ready' ? 'ready' : 'page';
+    action.className = target;
+    action.textContent = target === 'guest' ? label('回访客标签','Guest tab') :
+      target === 'ready' ? label('回对话','Chat') : label('回页面','Page');
     const manual = document.createElement('b');
     manual.className = 'workset';
     manual.textContent = row.automatic ? label('跟随标签组 · ','Following group · ') + row.workset :
@@ -621,10 +630,10 @@ async function renderChats() {
     item.append(...controls);
     list.append(item);
     entries.push({item,button,source:row.source,duplicate,recent:!!row.recent,hasNote:!!row.note,workset:row.workset || '',
-      origins:['',pageType,...(grouped ? ['group'] : []),row.workset ? (row.automatic ? 'follow' : 'manual') : 'unassigned'],
+      origins:['',pageType,...(target==='guest' ? [] : [target]),...(grouped ? ['group'] : []),row.workset ? (row.automatic ? 'follow' : 'manual') : 'unassigned'],
       task:row.step ? (row.done ? 'done' : 'pending') : '',
       previous:!!row.backId,group:row.type === 'group' ? row.groupKey : '',project:row.project,suffix:row.suffix,
-      target:row.ticket + '/' + (row.editId || ''),
+      target:row.ticket + '/' + (row.editId || '') + '/' + target,
       fields:[row.project, row.workset, names[row.source], row.note, row.step, '#' + row.suffix,caption.textContent,position,
         duplicate && 'same' + rank,duplicate && '同名' + rank].filter(Boolean).map(fold)});
   }
@@ -656,6 +665,11 @@ function status(state) {
       text = label('已连接 · ' + state.count + ' 个对话，网页识别项目名 ' + named + '，Chrome 标签组内 ' + groups,
         'Connected · ' + state.count + (state.count === 1 ? ' chat, ' : ' chats, ') +
         named + ' with site project names, ' + groups + ' in Chrome groups');
+      if (state.targets) {
+        const n = kind => state.targets.filter(([,v]) => v === kind).length;
+        text = label('已连接 · 回对话 '+n('ready')+' · 回页面 '+n('page')+' · 访客 '+n('guest')+'。网页识别项目名 '+named+'，Chrome 标签组内 '+groups,
+          'Connected · Chat '+n('ready')+' · Page '+n('page')+' · Guest '+n('guest')+'. Site project names '+named+', in Chrome groups '+groups);
+      }
     }
   }
   chats.hidden = !enabled || !state?.count || !!state.error;
@@ -664,6 +678,7 @@ function status(state) {
   el('check').hidden = !enabled || !sites.some(site => el(site).checked);
   if (el('check').hidden) el('checkResult').textContent = '';
   el('landing').hidden = true;
+  el('gates').hidden = !enabled || !state?.blocked?.some(site => el(site)?.checked);
   el('pending').hidden = !enabled || !state?.sources?.some(([site,type,page]) => (page || type) === 'pending' && el(site)?.checked);
   for (const key of sites) {
     const value = el(key + 'State');
@@ -676,6 +691,12 @@ function status(state) {
       ['none',label('未检出项目名','no site name')],['pending',label('网页待确认','site pending')]]
       .map(([type,title]) => [types.filter(t => t === type).length,title])
       .filter(([count]) => count).map(([count,title]) => title + ' ' + count);
+    const targets = state?.targets?.filter(([site])=>site===key) || [];
+    for (const [kind,title] of [['page',label('回页面','Page')],['ready',label('回对话','Chat')]]) {
+      const n = targets.filter(([,type])=>type===kind).length;
+      if (n) details.unshift(title+' '+n);
+    }
+    if (state?.blocked?.includes(key)) details.push(label('需登录或验证','Sign-in or verification'));
     if (enabled && !details.length && state?.openSites?.includes(key)) {
       value.textContent = label('已打开 · 无对话地址','Open · no chat link');
       el('landing').hidden = false;

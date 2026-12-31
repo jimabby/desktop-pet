@@ -252,6 +252,30 @@ async function run() {
     assert.ok(!/https:|private|同名项目/.test(JSON.stringify(state.status)));
     assert.ok(!/https:|private|abcdef-private|binding/.test(JSON.stringify(previews)));
     const pick = row => popup({type:'pet-chat-focus',ticket:row.ticket,editId:row.editId});
+    const control = {id:49,windowId:57,index:10,groupId:9,url:links[3]};
+    const report = (access,project) => popup({type:'pet-project',link:control.url,access,project},
+      {tab:control,url:control.url});
+    tabs.push(control);
+    chrome.tabs.onCreated.emit(control);
+    await until(()=>state.status?.count===7,'Pending tab found');
+    assert.equal((await popup(cards)).at(-1).target,'page');
+    assert.equal(await report('ready',''),true);
+    await until(()=>state.status?.targets.at(-1)[1]==='ready','Composer confirmed');
+    const beforeGate = (await popup(cards)).at(-1);
+    assert.equal(beforeGate.target,'ready');
+    assert.equal(await report('blocked','Login label'),true);
+    assert.equal(await pick(beforeGate),false,'Access gate revokes the old ticket immediately');
+    await until(()=>state.status?.count===6 && state.status.blocked.includes('gemini'),'Gate overrides named Chrome group');
+    assert.equal(bridge.list().length,6);
+    assert.ok(!JSON.stringify([state,bridge.list()]).includes('Login label'));
+    assert.equal(await report('unknown',''),true);
+    await until(()=>state.status?.count===7 && !state.status.blocked.includes('gemini'),'No previous gate after a fresh report');
+    assert.equal((await popup(cards)).at(-1).target,'page','Unknown signal never means ready');
+    assert.equal(await pick(beforeGate),false);
+    closeTab(control);
+    await until(()=>state.status?.count===6 && bridge.list().length===6,'Gate fixture removed');
+    assert.deepEqual(calls,[]);
+    console.log('PASS visible composer, page fallback, gate overrides named group, stale tab revoked and recovery');
     const task = (row,done,sender={}) => popup({type:'pet-chat-task',ticket:row.ticket,editId:row.editId,done},sender);
     const setStep = (row,step) => popup({type:'pet-chat-note',ticket:row.ticket,editId:row.editId,text:row.note,workset:row.workset,step});
     assert.ok(previews.every(r=>!r.preview));
@@ -293,6 +317,9 @@ async function run() {
     assert.equal(routes.route(tempLink),null);
     assert.equal(routes.chat(temp).guest,true);
     assert.equal(routes.chat(temp).link,tempLink);
+    for (const url of [tempLink,...links]) assert.equal(routes.chat({...temp,url:url+'?__cf_chl_tk=placeholder'}),null);
+    for (const url of ['https://claude.ai/login','https://chat.deepseek.com/sign_in','https://grok.com/auth/login','https://gemini.google.com/verify'])
+      assert.equal(routes.gated(url),true);
     for (const url of [tempLink + '/settings',tempLink + '/login','https://chatgpt.com/uc/',
           'https://chatgpt.com/uc/login', 'https://chatgpt.com/auth/login', 'https://chatgpt.com/uc/' + tempId.slice(0,-1),
           'https://chatgpt.com/g/g-p-123456/uc/' + tempId, 'https://chat.openai.com/uc/' + tempId,
@@ -309,6 +336,7 @@ async function run() {
     assert.ok(!pageMessages.some(([id,type])=>id===43 && type==='pet-project-rescan'));
     const guestRow = (await popup(cards)).at(-1);
     assert.equal(guestRow.type,'guest');
+    assert.equal(guestRow.target,'guest');
     assert.equal(guestRow.pageType,undefined);
     const withVisitor = await popup(preview);
     assert.ok(!withVisitor.at(-1).preview && !JSON.stringify(withVisitor).includes('PRIVATE-GUEST'));

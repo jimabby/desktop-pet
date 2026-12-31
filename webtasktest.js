@@ -462,6 +462,12 @@ async function checkChromeProject() {
   const content = readFileSync(require.resolve('./hooks/chrome/project.js'), 'utf8');
   const messages = [];
   let mutate, runCheck, receive, href = '/g/g-p-abcdef-test/project/';
+  let gate=false,composer=false;
+  const control = {
+    get textContent(){throw new Error('Unexpected control contents');},
+    get value(){throw new Error('Unexpected form value');},
+    closest(){return null;},getClientRects(){return [{}];}
+  };
   const field = {
     textContent: 'Street Scene',
     closest: selector => selector === 'a[href]' ? field : null,
@@ -472,7 +478,9 @@ async function checkChromeProject() {
     PetChats:require('./hooks/chrome/routes.js'),
     location:new URL('https://chatgpt.com/g/g-p-abcdef-test/c/' + a),
     navigator:{language:'en-US'}, window:{ addEventListener() {} },
-    document:{ body:{}, querySelectorAll(selector) {
+    document:{ body:{}, querySelector(selector){
+      return (selector.includes('#challenge-form') ? gate : composer) ? control : null;
+    },querySelectorAll(selector) {
       return selector.split(',').includes('header a[href^="/g/g-p-"][href$="/project/"]') ? [field] : [];
     } },
     chrome:{ i18n:{ getUILanguage:() => 'zh-CN' }, runtime:{
@@ -509,6 +517,15 @@ async function checkChromeProject() {
   assert.equal(messages[2].project,'Street Scene');
   const response = await new Promise(resolve => receive({type:'pet-project-rescan'},{id:'test'},resolve));
   assert.equal(response.project,'Street Scene');
+  assert.equal(response.access,'page');
+  const scan = () => new Promise(resolve => receive({type:'pet-project-rescan'},{id:'test'},resolve));
+  composer=true;
+  assert.equal((await scan()).access,'ready');
+  gate=true;
+  const blocked=await scan();
+  assert.equal(blocked.access,'blocked');
+  assert.equal(blocked.project,'');
+  console.log('PASS site gates override the composer and project without reading form or message contents');
   assert.equal(response.tag,await require('./hooks/chrome/routes.js').scopeTag('abcdef'));
   assert.doesNotMatch(JSON.stringify(response), /abcdef|g-p-/);
 }

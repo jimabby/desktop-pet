@@ -467,6 +467,15 @@ supported destination. Don't include credentials in URLs. The default
 
 桌宠识别 ChatGPT、Claude、Grok、Gemini、DeepSeek 的已保存对话。把不同网站的几个标签放进同一个命名标签组，就能按组名筛选。没有组名时，只尝试识别页面明确标出的项目或 ChatGPT 项目路径的短编号。检查完成且没有明确名称时显示「网页未检出项目名」。短编号只帮助区分会话。点「回原标签」，扩展会检查标签页和对话地址是否仍然匹配。失效时请刷新任务列表。扩展面板显示各站的识别数和最近一次切回结果。
 
+**先看能切回哪里。** 扩展 1.10.0 把切回目标和项目来源分开显示。展开「查看项目并切回对话」，从「全部来源与归类」中按以下类型筛选。
+
+- 「回对话」表示检测到独立对话地址和可见的输入区。切回时再次核对标签和地址。页面仍可能要求登录，扩展无法确认历史消息是否完整。
+- 「回页面」只定位原标签。若页面还在加载、输入区未检出或旧标签没有运行新版内容脚本，先点「重新检查对话和项目」。检查不会刷新页面。
+- 「回访客标签」只适用于仍打开的 ChatGPT 访客对话，不尝试恢复已关闭的访客页面。请避免刷新匿名对话。
+- 「需登录或验证」表示发现登录或验证入口。明确的登录路径、验证路径以及在支持的已保存对话里检测到的登录表单或验证界面会排除在任务卡之外。网站改版可能影响判断。扩展不会填写表单、处理验证或读取输入值。首页等没有独立对话地址的页面仅显示站点状态。
+
+在不同 AI 的对话旁点「归类」或「修改」，填入同一工作集。选中该工作集，再点 AI 名称切换列表。可同时筛选「待跟进」，同名对话可临时看标题、序号和位置。切回不会按标题猜测目标。
+
 **查看项目名的来源。** 在扩展 1.9.0 中，展开「查看项目并切回对话」，打开「全部来源与归类」。只有网站在页头或面包屑中明确标注的项目名会计入网页识别。Chrome 标签组、手动工作集和跟随标签组属于本机归类。同一条对话可以同时有网页项目名和 Chrome 组名，两个数字会重叠。此时卡片优先显示组名，只提示网页是否也提供了项目名。访客对话跳过网页项目名和标题检查。
 
 例如，选「只看标签组」，在来源菜单选「未进工作集」，再点「待跟进」，就能找到组内还没归类的待办。也可以筛选「网页未检出项目名」「网页待确认」或「网页只有项目代号」。这些状态分别表示检查后没找到名称、还没收到结果或只能显示短代号。用搜索框中的 Esc 清除筛选。列表自动更新时，已选来源没有匹配项会显示零条，避免跳到其他来源。
@@ -514,6 +523,15 @@ When paired, Chrome sends the saved conversation URL without query or fragment, 
 Use a provider chip, **Last switch** or **Labeled** to filter the open cards. Counts follow the search terms. Escape clears both the search and filter. These filters do not change site access or hide tasks in the desktop app.
 
 Search the open list by project, AI name, label or chat suffix. Combine words like “Gemini Map” to narrow the list. Press Enter when one conversation matches, or click a card when several do. Searches stay in the open panel and disappear when you close the list.
+
+**Check the return target first.** Extension 1.10.0 separates the return target from the project source. Expand **View projects and return to a chat** and choose a target in **All sources and assignments**.
+
+- **Chat** indicates a recognized chat address and a visible input area. Returning checks the tab and address again. A site can still require sign-in. The extension cannot verify the contents of the history.
+- **Page** only focuses the original tab. The page may be loading or lack a recognized input or the updated content script. Use **Check chats and projects again** without reloading.
+- **Guest tab** returns only to a still-open ChatGPT guest tab. Closing that tab ends access. Avoid reloading anonymous conversations.
+- **Sign-in or verification** identifies an access gate. Recognized sign-in and verification paths and detected access forms on supported saved chat pages are excluded from cards. Site changes can affect detection. The extension never fills forms, handles challenges or reads input values. Other pages without a chat link only show site status.
+
+Use **Organize** or **Edit** to place chats from multiple AIs in the same workset. Select that workset and then an AI to switch the list. Combine it with **Follow up** or temporarily preview titles, order and position for same-name chats. Titles never decide which tab to activate.
 
 **Check where a project name came from.** In extension 1.9.0, expand **View projects and return to a chat** and open **All sources and assignments**. Only an explicit project name in a site header or breadcrumb counts as a site project name. Chrome groups, manual worksets and group following describe local organization. A chat may count toward both the site and Chrome totals. When both apply, the card shows the group name and indicates that a site name was detected. Guest chats skip site project and title checks.
 

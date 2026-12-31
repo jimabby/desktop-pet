@@ -14,6 +14,7 @@
     <div id="status" role="status" aria-live="polite"></div>
     <details id="chats" hidden>
       <summary id="chatsLabel">查看项目并切回对话</summary>
+      <small id="returnHint">「回对话」已检测到独立地址和输入区。「回页面」仅定位原标签，内容待确认。先选工作集，再点 AI 名称跨站切换。</small>
       <button type="button" id="previousChat" hidden></button>
       <div id="groupFilters" role="group" aria-label="按 Chrome 标签组筛选" hidden></div>
       <label id="previewChoice"><input type="checkbox" id="peekTitles" autocomplete="off" aria-describedby="peekHint"><b id="peekLabel">仅本次显示本机标签标题</b></label>
@@ -65,6 +66,7 @@
       <small id="sitesError" role="alert"></small>
     </fieldset>
     <small id="landing" hidden>「已打开」只表示检测到站点。首页和登录页无法验证项目或回跳。请打开有独立网址的对话。</small>
+    <small id="gates" hidden>登录或验证页不生成卡片，请自行在原站完成验证。扩展不会代为登录或刷新页面。</small>
     <small id="pending" hidden>部分网页尚未确认项目。可重新检查，无须刷新标签。手动刷新可能丢失匿名对话。</small>
     <button type="button" id="check" hidden>重新检查对话和项目</button>
     <small id="checkResult" role="status"></small>

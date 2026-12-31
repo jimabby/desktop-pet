@@ -135,6 +135,12 @@ async function test(language) {
   assert.equal(get('pending').hidden,false);
   assert.ok(get('claudeState').textContent.includes(ui('网页项目名','site project')));
   assert.ok(get('chatgptState').textContent.includes(ui('项目代号','project code')));
+  changed({status:{newValue:{count:3,targets:[['gemini','ready'],['gemini','page'],['chatgpt','guest']],
+    blocked:['claude','deepseek'],openSites:['claude','grok','deepseek'],sources:[['gemini','group','none'],['gemini','pending'],['chatgpt','guest']]}}},'session');
+  assert.ok(get('status').textContent.includes(ui('回对话 1 · 回页面 1 · 访客 1','Chat 1 · Page 1 · Guest 1')));
+  assert.equal(get('gates').hidden,false);
+  assert.equal(get('claudeState').textContent,ui('需登录或验证','Sign-in or verification'));
+  assert.equal(get('grokState').textContent,ui('已打开 · 无对话地址','Open · no chat link'));
   assert.ok(providers.every(site => get(site).checked));
   assert.equal(get('sites').disabled,false);
   assert.equal(get('chatList').children.length,0);
@@ -477,7 +483,7 @@ async function test(language) {
   console.log('PASS local next steps, workset, AI and search filters, guest, exact return, done, reopen and hide',language);
   extra = [
     {source:'gemini',type:'group',pageType:'none',groupKey:'A',project:'北街',suffix:'bbbbba',ticket:'noName',step:'核对库存'},
-    {source:'gemini',type:'group',pageType:'auto',groupKey:'A',project:'北街',suffix:'bbbbbb',ticket:'withName',step:'核对数量',workset:'出摊'},
+    {source:'gemini',type:'group',target:'ready',pageType:'auto',groupKey:'A',project:'北街',suffix:'bbbbbb',ticket:'withName',step:'核对数量',workset:'出摊'},
     {source:'chatgpt',type:'guest',project:'',suffix:'bbbbbc',ticket:'visitor',workset:'出摊',step:'核对档期'},
     {source:'claude',type:'group',pageType:'auto',groupKey:'B',project:'北街',suffix:'bbbbbd',ticket:'peer',workset:'出摊',automatic:true,following:'出摊'},
     {source:'grok',type:'auto',project:'北街',suffix:'bbbbbe',ticket:'native'},
@@ -486,6 +492,17 @@ async function test(language) {
   ];
   await get('chats').ontoggle();
   assert.equal(sourceCount('auto'),'3');
+  assert.equal(sourceCount('ready'),'1');
+  assert.equal(sourceCount('page'),'6');
+  assert.equal(sourceCount('guest'),'1');
+  select('出摊');
+  for(const [kind,title] of [['ready',ui('回对话','Chat')],['page',ui('回页面','Page')],['guest',ui('回访客标签','Guest tab')]]){
+    origin(kind);
+    assert.equal(visible().length,1);
+    assert.equal(visible()[0].children[0].children[2].textContent,title);
+  }
+  press('Escape');
+  console.log('PASS return type by workset, access gates, page-only targets and guest tab',language);
   assert.equal(sourceCount('group'),'4');
   assert.equal(sourceCount('manual'),'2');
   assert.equal(sourceCount('follow'),'1');

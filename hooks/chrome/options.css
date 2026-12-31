@@ -33,6 +33,9 @@ small:not([hidden]) { display:block }
 #previewChoice { display:flex; align-items:center; gap:7px; margin:0 12px; cursor:pointer }
 #peekTitles { margin:0; width:16px; height:16px; accent-color:#175b47 }
 #peekHint { margin:3px 12px 8px }
+#returnHint { margin:0 12px 8px }
+#gates { padding:6px 0; color:#744019 }
+#chatList span.page { color:#81421b; background:#fff3d9; border-radius:5px; padding:2px 4px }
 #chatList .preview { grid-column:1/-1; font-size:13px; color:var(--accent); font-style:normal; overflow-wrap:anywhere; unicode-bidi:isolate }
 #chatList .duplicate { background:#fff; padding:1px 5px; border-radius:5px }
 #finder { padding:0 12px 4px }

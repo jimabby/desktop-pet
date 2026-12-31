@@ -49,7 +49,16 @@
     }
     // Keep route() for saved links. The optional guest card has no URL.
     const guestPath = new RegExp('^/uc/' + uuid + '/?$');
+    // Treat explicit access gates as landing pages, including a challenge
+    // that leaves the conversation path in place. Never inspect form data.
+    function gated(raw) {
+      if (!provider(raw)) return false;
+      const url = new URL(raw);
+      return /^\/(?:auth|oauth|login|log-in|sign[_-]?in|sign[_-]?up|verify|challenge|captcha|cdn-cgi)(?:\/|$)/i.test(url.pathname) ||
+        [...url.searchParams.keys()].some(key => /^__cf_chl_/i.test(key));
+    }
     function tabRoute(raw) {
+      if (gated(raw)) return null;
       const saved = route(raw);
       if (saved || provider(raw) !== 'chatgpt') return saved;
       const url = new URL(raw);
@@ -70,7 +79,7 @@
       if (token && value.includes(token)) return '';
       return /^(?:(?:项目|Project) #[0-9a-f]{8}|[\p{L}\p{N}][\p{L}\p{M}\p{N} ._+&()（）·'’-]{0,47})$/u.test(value) ? value : '';
     }
-    return { route, same, chat, projectName, patterns, provider, scopeTag };
+    return { route, same, chat, projectName, patterns, provider, scopeTag, gated };
   })();
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else globalThis.PetChats = api;
