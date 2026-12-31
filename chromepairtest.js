@@ -29,6 +29,7 @@ async function test(language) {
   const actions = [];
   const prefs = {};
   let note = '', workset = '', extra = [], returns = [], filed = [];
+  let step = '', done = false, marks = [];
   let following = '', toggles = [];
   let previews = 0, blockPreview, hide, lastClick;
   const chrome = { runtime:{async sendMessage(m){
@@ -42,7 +43,7 @@ async function test(language) {
       }));
     }
     if (m.type==='pet-chat-list') return [{source:'gemini',type:'group',groupKey:'A',suffix:'19abcd',project:'北街',ticket:'example',note,
-      workset:workset || following,recent:true,following,automatic:!!following && !workset},...extra];
+      step,done,editId:step ? 'local' : '',workset:workset || following,recent:true,following,automatic:!!following && !workset},...extra];
     if (m.type==='pet-group-follow') {
       toggles.push(structuredClone(m));
       following = m.follow ? m.workset : '';
@@ -57,6 +58,13 @@ async function test(language) {
       if (m.text === '<bad>') return false;
       note = m.text;
       workset = m.workset;
+      if (m.step !== step) done = false;
+      step = m.step;
+      return true;
+    }
+    if (m.type==='pet-chat-task') {
+      marks.push(structuredClone(m));
+      done = m.done;
       return true;
     }
     if (m.type==='pet-chat-focus') { lastClick=structuredClone(m); returns.push(m.ticket); return true; }
@@ -400,6 +408,65 @@ async function test(language) {
   assert.equal(worksets.hidden,true);
   assert.equal(get('worksetNames').children.length,0);
   console.log('PASS manual worksets, exact cross-AI selection, stale single result and cleanup',language);
+  const next = get('nextStep'), pending = get('pendingTasks'), completed = get('doneTasks');
+  assert.equal(get('taskFilters').hidden,true);
+  extra = [{source:'chatgpt',type:'guest',ticket:'guest',project:'',suffix:'bbbbbd',workset:'北市',step:'回顾订单'},
+    {source:'claude',type:'none',ticket:'other',project:'',suffix:'bbbbbe',step:'找客户'}];
+  await get('chats').ontoggle();
+  pair()[1].onclick();
+  get('workset').value='北市';
+  next.value=' 确认存货 ';
+  next.oninput();
+  assert.equal(toggle.disabled,true);
+  await get('saveNote').onclick();
+  assert.equal(step,'确认存货');
+  assert.equal(next.value,'');
+  assert.ok(pair()[0]['aria-label'].includes(step));
+  assert.equal(pending.textContent,ui('待跟进 3','Follow up 3'));
+  select('北市');
+  pending.onclick();
+  assert.equal(visible().length,2);
+  press();
+  assert.equal(returns.length,3);
+  assert.equal(pending.textContent,ui('待跟进 2','Follow up 2'));
+  chip('gemini').click();
+  assert.equal(visible().length,1);
+  const mark = pair()[2];
+  assert.equal(mark.textContent,ui('完成','Done'));
+  await mark.onclick();
+  assert.deepEqual(marks,[{type:'pet-chat-task',ticket:'example',editId:'local',done:true}]);
+  assert.equal(visible().length,0);
+  assert.equal(completed.textContent,ui('已完成 1','Done 1'));
+  completed.onclick();
+  find('存货');
+  assert.equal(visible().length,1);
+  press();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(returns.pop(),'example');
+  assert.ok(!JSON.stringify([lastClick,prefs]).includes(step));
+  assert.equal(pair()[2].textContent,ui('重开','Reopen'));
+  await mark.onclick();
+  assert.equal(marks.length,1,'Expired button ignored');
+  await pair()[2].onclick();
+  assert.equal(visible().length,0);
+  assert.equal(marks[1].done,false);
+  assert.equal(returns.length,3);
+  press('Escape');
+  pair()[1].onclick();
+  assert.equal(next.value,step);
+  hide();
+  assert.equal(next.value,'');
+  assert.equal(pending.textContent,'');
+  assert.equal(get('chatList').children.length,0);
+  extra=[];
+  get('chats').open=true;
+  await get('chats').ontoggle();
+  pair()[1].onclick();
+  next.value=get('workset').value='';
+  await get('saveNote').onclick();
+  assert.equal(get('taskFilters').hidden,true);
+  assert.equal(note,'白塔');
+  console.log('PASS local next steps, workset, AI and search filters, guest, exact return, done, reopen and hide',language);
   const peek = get('peekTitles');
   const reveal = value => { peek.checked = value; return peek.onchange(); };
   const textInList = () => JSON.stringify(get('chatList'));

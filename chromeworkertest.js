@@ -234,6 +234,8 @@ async function run() {
     assert.ok(!/https:|private|同名项目/.test(JSON.stringify(state.status)));
     assert.ok(!/https:|private|abcdef-private|binding/.test(JSON.stringify(previews)));
     const pick = row => popup({type:'pet-chat-focus',ticket:row.ticket,editId:row.editId});
+    const task = (row,done,sender={}) => popup({type:'pet-chat-task',ticket:row.ticket,editId:row.editId,done},sender);
+    const setStep = (row,step) => popup({type:'pet-chat-note',ticket:row.ticket,editId:row.editId,text:row.note,workset:row.workset,step});
     assert.ok(previews.every(r=>!r.preview));
     tabs[5].windowId=tabs[0].windowId;
     tabs[0].index=9;
@@ -294,6 +296,37 @@ async function run() {
     assert.equal(guestRow.project,'');
     assert.match(guestRow.suffix,/^[0-9a-f]{6}$/);
     assert.equal(await name(guestRow,'',{},'客人工作集'),true);
+    const currentGuest = async () => (await popup(cards)).at(-1);
+    const bare = await currentGuest();
+    assert.equal(await task(bare,true),false);
+    for (const bad of [42,null,'x'.repeat(49),'https://example.org','token: test','问\n好','ab\u202ecd',prefs.token])
+      assert.equal(await setStep(bare,bad),false);
+    assert.equal(await setStep(bare,'盘点库存'),true);
+    const pendingStep = await currentGuest();
+    assert.equal(pendingStep.done,false);
+    assert.equal(await task(pendingStep,'yes'),false);
+    assert.equal(await task(pendingStep,true,{url:temp.url}),false);
+    assert.equal(await task(pendingStep,true),true);
+    assert.equal(await task(pendingStep,true),false);
+    assert.equal(await setStep(pendingStep,'换一个'),false);
+    assert.equal(await pick(pendingStep),false);
+    const marked = await currentGuest();
+    assert.equal(marked.done,true);
+    assert.equal(await name(marked,'新备注',{},marked.workset),true);
+    const renamedGuest = await currentGuest();
+    assert.equal(renamedGuest.done,true);
+    assert.equal(renamedGuest.step,'盘点库存');
+    assert.equal(await task(renamedGuest,false),true);
+    assert.equal((await currentGuest()).done,false);
+    assert.equal(await task(await currentGuest(),true),true);
+    assert.equal(await setStep(await currentGuest(),'核对进价'),true);
+    assert.equal((await currentGuest()).done,false);
+    assert.equal(await setStep(await currentGuest(),''),true);
+    assert.equal((await currentGuest()).step,undefined);
+    assert.equal(await setStep(await currentGuest(),'核对进价'),true);
+    assert.ok(!/盘点库存|核对进价/.test(JSON.stringify([prefs,state.status,state.lastFocus,bridge.list(),pageMessages])));
+    assert.deepEqual(calls,[]);
+    console.log('PASS next step validation, guest privacy, stale clicks, label-only edit, complete, reopen, replace and clear');
     const guestCard = (await popup(cards)).at(-1);
     assert.equal(guestCard.workset,'客人工作集');
     assert.equal(await pick(guestCard),true);
@@ -365,7 +398,8 @@ async function run() {
     assert.deepEqual(calls,[]);
     console.log('PASS previous chat round trip, exact desktop and guest tabs, stale pair and private memory');
     assert.equal(await jump(restored),false);
-    assert.ok(!JSON.stringify(state).includes('客人工作集'));
+    assert.ok(!/客人工作集|核对进价/.test(JSON.stringify(state)));
+    assert.equal(await task(guestCard,true),false);
     closeTab(temp);
     await until(()=>state.status?.count===6,'Guest closes independently');
     assert.equal(await pick(guestCard),false);
@@ -391,6 +425,7 @@ async function run() {
     assert.equal(await name(before[0],'木桥'),true);
     assert.equal(await name(before[2],'',{},'保留不动'),true);
     assert.equal(await file(before),false,'Old edit IDs');
+    assert.equal(await setStep((await groupCards())[0],'核对店名'),true);
     const latest = await groupCards();
     for (const members of [latest.slice(0,2),[...latest,previews[0]],[latest[0],latest[0],latest[2]]])
       assert.equal(await file(members),false);
@@ -401,12 +436,15 @@ async function run() {
     delete peers[0].pendingUrl;
     groupTitle = '改名';
     assert.equal(await file(latest),false);
+    assert.equal(await task(latest[0],true),false);
     groupTitle = '同名项目';
     assert.deepEqual((await groupCards()).map(r=>r.workset).join(','),',,保留不动');
     assert.equal(await file(latest),2);
     assert.equal(await file(latest),false);
     const after = await popup(cards);
     assert.equal(after[6].note,'木桥');
+    assert.equal(after[6].step,'核对店名');
+    assert.equal(after[7].step,undefined);
     assert.equal(after[6].workset,'旧工作集');
     assert.equal(after[7].workset,'旧工作集');
     assert.equal(after[8].workset,'保留不动');
@@ -607,6 +645,7 @@ async function run() {
     const group8 = async () => (await popup(cards)).filter(r=>r.type==='group');
     assert.equal(await follow(await group8()),true);
     assert.equal(await name((await popup(cards))[1],'Project review',{},'Work across sites'),true);
+    assert.equal(await setStep((await popup(cards))[1],'Check review'),true);
     vm.runInContext('bridge.stop(); bridge = null',env);
     env = startWorker();
     await until(() => state.status?.count === 6 && waiting(), 'Worker restarted');
@@ -618,6 +657,7 @@ async function run() {
     console.log('PASS group following survives worker sleep after checking live membership');
     assert.equal((await popup(cards))[1].note,'Project review');
     assert.equal((await popup(cards))[1].workset,'Work across sites');
+    assert.equal((await popup(cards))[1].step,'Check review');
     assert.equal(await jump(beforeRestart),false);
     assert.equal(await pick(previews[2]),false);
     assert.deepEqual(calls,[]);
@@ -629,7 +669,9 @@ async function run() {
     const priorClaude = (await popup(cards)).find(row=>row.source==='claude');
     allow('claude',false);
     assert.equal(await name(priorClaude,'Revive'),false);
-    assert.ok(!/Project review|Work across sites/.test(JSON.stringify(state)));
+    assert.equal(await task(priorClaude,true),false);
+    assert.ok(!/Project review|Work across sites|Check review/.test(JSON.stringify(state)));
+    console.log('PASS next step retention on group filing and worker sleep, invalidation on rename, navigation and pause');
     assert.equal(await pick(priorClaude),false);
     assert.equal(await ready(tabs[1]),false);
     assert.equal(await ready(tabs[7]),false);

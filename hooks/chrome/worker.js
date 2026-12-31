@@ -13,15 +13,20 @@ let bridge;
 // displaying it. Don't store another copy of the chat URL or group title.
 const noteTag = row => PetChats.scopeTag(JSON.stringify([row.link,row.scope,row.groupId,row.project]));
 
-// Called only by the temporary preview in the extension popup. Omit URLs,
-// control characters, pairing credentials and overlong input. A title is
-// display text only. It is never used to infer a project or a destination.
-function previewTitle(value, token) {
+// Exclude common URLs, credentials, control characters and overlong text
+// from temporary previews and from user-entered next steps.
+function checkedText(value, token) {
   if (typeof value !== 'string' || value.length > 512 || (token && value.includes(token))) return '';
   const text = value.normalize('NFKC').replace(/\s+/g,' ').trim();
   if (/[\p{Cc}\p{Cf}]/u.test(text) || /(?:[a-z]+:\/\/|mailto:|data:|javascript:|www\.|[\w.-]+\.[a-z]{2,}\/|\S+@\S+\.\S+)/i.test(text) ||
       /(?:\b(?:token|password|secret|api[_-]?key)\s*[:=]|\bbearer\s+|[a-z0-9_-]{32,})/i.test(text) ||
       (token && text.includes(token))) return '';
+  return text;
+}
+
+// Titles are display text only, never an initial task or a destination.
+function previewTitle(value, token) {
+  const text = checkedText(value,token);
   const chars = Array.from(text);
   return chars.length > 84 ? chars.slice(0,83).join('') + '…' : text;
 }
@@ -451,6 +456,7 @@ class Bridge {
         ...(this.canGoBack(ticket,this.backId) && { backId:this.backId }),
         ...(type === 'group' && { groupKey:groups.get(groupId) }),
         ...(rule && { following:rule.folder,automatic }),
+        ...(note?.step && { step:note.step, done:!!note.done }),
         source, suffix:type === 'guest' ? binding.slice(0,6) : link.slice(-6), ticket, type, project:type === 'pending' ? '' : project,
         note:note?.label || '', workset:automatic ? rule.folder : note?.workset || '',
         editId:note?.editId || '', recent:this.lastTicket === ticket
@@ -533,7 +539,7 @@ class Bridge {
     }
     const edits = pending.map(([id,row],i) => {
       const previous = this.notes[id];
-      const note = {source:row.source,label:previous?.label || '',workset:folder,tag:tags[i],editId:crypto.randomUUID()};
+      const note = {...previous,source:row.source,label:previous?.label || '',workset:folder,tag:tags[i],editId:crypto.randomUUID()};
       this.notes[id] = note;
       return {id,note,previous};
     });
@@ -551,12 +557,20 @@ class Bridge {
 
   // Keep manual worksets separate from page reports, tab groups and desktop
   // sync. A concurrent edit in a different popup invalidates the old card.
-  async setNote({ticket, text, workset = '', editId = ''}) {
-    if (typeof ticket !== 'string' || typeof text !== 'string' || text.length > 20 ||
-        typeof workset !== 'string' || workset.length > 32) return false;
-    const label = projectName(text, this.token);
-    const folder = projectName(workset, this.token);
-    if ((!label && text.trim()) || (!folder && workset.trim())) return false;
+  async setNote({ticket, text, workset = '', editId = '', step, done}, toggle = false) {
+    if (typeof ticket !== 'string') return false;
+    let label, folder;
+    if (toggle) {
+      if (typeof done !== 'boolean' || !editId) return false;
+    } else {
+      if (typeof text !== 'string' || text.length > 20 ||
+          typeof workset !== 'string' || workset.length > 32) return false;
+      label = projectName(text, this.token);
+      folder = projectName(workset, this.token);
+      if ((!label && text.trim()) || (!folder && workset.trim())) return false;
+      if (step !== undefined && (typeof step !== 'string' || step.length > 48 ||
+          /[\p{Cc}\p{Cf}]/u.test(step) || (step.trim() && !checkedText(step,this.token)))) return false;
+    }
     for (const [tab,row] of this.sent) {
       if (row.ticket !== ticket) continue;
       const current = () => bridge === this && this.sent.get(tab)?.ticket === ticket;
@@ -564,15 +578,22 @@ class Bridge {
       const tag = await noteTag(row);
       if (!unchanged() || !await this.verifyCard(tab,row,unchanged) || !unchanged()) return false;
       const previous = this.notes[tab];
-      const rule = row.type === 'group' && this.follows[row.groupId];
-      // Editing only the label must not turn an automatic assignment into a
-      // permanent one. Clearing the field opts this chat out of this rule.
-      const inherited = rule && folder === rule.folder && previous?.workset !== folder;
-      const excluded = rule && !folder ? rule.id : '';
-      const manual = inherited ? '' : folder;
-      if (label || manual || excluded) this.notes[tab] = {source:row.source,label,workset:manual,
-        ...(excluded && {excluded}),tag,editId:crypto.randomUUID()};
-      else delete this.notes[tab];
+      if (toggle) {
+        // A click carries no text. Only the current task can change state.
+        if (!previous?.step || previous.done === done) return false;
+        this.notes[tab] = {...previous,done,editId:crypto.randomUUID()};
+      } else {
+        const rule = row.type === 'group' && this.follows[row.groupId];
+        // Editing a label or task must not pin an automatic assignment.
+        const inherited = rule && folder === rule.folder && previous?.workset !== folder;
+        const excluded = rule && !folder ? rule.id : '';
+        const manual = inherited ? '' : folder;
+        const todo = step === undefined ? previous?.step : step.trim();
+        const finished = todo === previous?.step && previous?.done === true;
+        if (label || manual || excluded || todo) this.notes[tab] = {source:row.source,label,workset:manual,
+          ...(todo && {step:todo,done:finished}),...(excluded && {excluded}),tag,editId:crypto.randomUUID()};
+        else delete this.notes[tab];
+      }
       const pending = this.notes[tab];
       try {
         await this.saveNotes();
@@ -717,12 +738,13 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
 });
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
-  if (['pet-chat-list','pet-chat-preview','pet-chat-focus','pet-chat-note','pet-group-workset','pet-group-follow'].includes(message?.type)) {
+  if (['pet-chat-list','pet-chat-preview','pet-chat-focus','pet-chat-note','pet-chat-task','pet-group-workset','pet-group-follow'].includes(message?.type)) {
     configured.then(() => {
       if (!bridge || sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('options.html') ||
           sender.tab?.incognito || (sender.frameId != null && sender.frameId !== 0)) return false;
       if (message.type === 'pet-chat-preview') return bridge.previewCards();
-      if (message.type === 'pet-chat-note') return bridge.setNote(message);
+      if (message.type === 'pet-chat-note' || message.type === 'pet-chat-task')
+        return bridge.setNote(message,message.type === 'pet-chat-task');
       if (message.type === 'pet-group-workset') return bridge.fileGroup(message);
       if (message.type === 'pet-group-follow')
         return typeof message.follow === 'boolean' && bridge.fileGroup(message,message.follow ? 'follow' : 'stop');

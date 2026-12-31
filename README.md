@@ -467,6 +467,10 @@ supported destination. Don't include credentials in URLs. The default
 
 桌宠识别 ChatGPT、Claude、Grok、Gemini、DeepSeek 的已保存对话。把不同网站的几个标签放进同一个命名标签组，就能按组名筛选。没有组名时，只尝试识别页面明确标出的项目或 ChatGPT 项目路径的短编号。无法识别时显示「仅对话」。短编号只帮助区分会话。点「回原标签」，扩展会检查标签页和对话地址是否仍然匹配。失效时请刷新任务列表。扩展面板显示各站的识别数和最近一次切回结果。
 
+**记下下一步。** 在扩展 1.8.0 中，点「归类」或「修改」，在「下一步」手动填入最多 48 字。比如把 Gemini 的「核对进价」和 ChatGPT 访客的「确认库存」放在同一工作集。保存后点「待跟进」，再按工作集、AI 或关键词筛选。点卡片回到原对话。点右侧「完成」不会切换标签，选「已完成」可查看或「重开」。只改备注会保留状态，改写下一步会重新标为待跟进，清空并保存即可移除。
+
+每个标签独立记录。跟随或批量归类不会复制任务，访客只能手动添加。扩展不从标题或正文推断任务，不会把下一步发给桌宠或网站。收起列表会隐藏任务。下一步与备注都只存在本次浏览器会话的扩展中，关闭原标签、换对话或项目、暂停站点、断开配对或重启浏览器会清除。请勿填写密码、令牌或链接。
+
 **在两段对话间来回切换。** 扩展 1.7.0 中，先用扩展或桌宠成功切回两条不同的对话。展开「查看项目并切回对话」，点「← 上一条对话」就能回到前一条，再点一次可切回来。比如在 Gemini 和 ChatGPT 访客对话间交替查看结果。重复切回同一条或切换失败都不会挤掉另一条。普通浏览操作不会计入。仅在扩展后台运行时的内存里保留两个临时标识。切换对话、关闭标签或后台重启后，失效的快捷按钮会消失。
 
 **只看一个 Chrome 标签组。** 有两条及以上可定位的已保存对话时，点「只看标签组」查看这组对话，仍可按 AI、标题预览或备注筛选。同名标签组分别显示。访客卡只能手动归类，选择标签组不会把访客卡加入其中。选择工作集会退出标签组筛选。再点一次组名或按 Esc 恢复全部对话。筛选之外的上一条对话也会暂时隐藏。
@@ -506,6 +510,10 @@ When paired, Chrome sends the saved conversation URL without query or fragment, 
 Use a provider chip, **Last switch** or **Labeled** to filter the open cards. Counts follow the search terms. Escape clears both the search and filter. These filters do not change site access or hide tasks in the desktop app.
 
 Search the open list by project, AI name, label or chat suffix. Combine words like “Gemini Map” to narrow the list. Press Enter when one conversation matches, or click a card when several do. Searches stay in the open panel and disappear when you close the list.
+
+**Keep a next step with a chat.** In extension 1.8.0, choose **Organize** or **Edit**, type a **Next step** of up to 48 characters and save. For example, put “Check prices” on a Gemini chat and “Check stock” on a ChatGPT guest chat in the same workset. Choose **Follow up** and narrow the list by workset, AI or keyword. Click a card to return to its original chat. Mark it **Done** without switching tabs. Use the **Done** filter to review or **Reopen** it. Changing a label keeps the status. Rewriting the step reopens it. Save a blank step to remove it.
+
+Steps are manual and specific to each open tab, including guest chats. Grouping never copies steps. The extension never infers them from titles or messages or shares them with the desktop app or sites. Closing the list hides them. Steps live with labels in extension session storage. Closing the tab, changing its chat or project, pausing the site, disconnecting or restarting the browser clears them. Leave out passwords, tokens and links.
 
 **Switch between two chats.** In extension 1.7.0, first return to two different chats using the extension or desktop panel. Expand **View projects and return to a chat** and choose **← Previous chat**. Use it again to switch back. For example, compare a Gemini chat with a ChatGPT guest chat. Repeating a return or failing to switch does not replace the alternate. Ordinary browsing does not count. Two temporary identifiers live only in the background worker’s memory. Closing a target, navigating to a different chat or restarting the worker clears the shortcut.
 

@@ -19,11 +19,15 @@
       <label id="previewChoice"><input type="checkbox" id="peekTitles" autocomplete="off" aria-describedby="peekHint"><b id="peekLabel">仅本次显示本机标签标题</b></label>
       <small id="peekHint">收起或切走即清除。不含访客标题，不保存或发给桌宠。</small>
       <div id="finder" hidden>
-        <label for="findChat" id="findLabel">搜索项目、工作集、AI 或备注</label>
+        <label for="findChat" id="findLabel">搜索项目、工作集、AI、备注或下一步</label>
         <input id="findChat" type="search" maxlength="120" autocomplete="off" spellcheck="false" aria-controls="chatList" aria-describedby="matchCount">
         <button type="button" id="resumeWorkset" aria-controls="chatList" hidden></button>
         <select id="worksetFilter" aria-label="按工作集筛选" aria-controls="chatList" hidden></select>
         <div id="chatFilters" role="group" aria-label="筛选对话" hidden></div>
+        <div id="taskFilters" role="group" aria-label="按下一步状态筛选" hidden>
+          <button id="pendingTasks" type="button" aria-controls="chatList"></button>
+          <button id="doneTasks" type="button" aria-controls="chatList"></button>
+        </div>
         <small id="matchCount" role="status"></small>
       </div>
       <div id="chatList"></div>
@@ -33,7 +37,9 @@
         <label id="worksetLabel" for="workset">工作集 · 手动归类，可跨 AI</label>
         <input id="workset" list="worksetNames" maxlength="32" autocomplete="off" spellcheck="false" aria-describedby="notePrivacy">
         <datalist id="worksetNames"></datalist>
-        <small id="notePrivacy">备注最多 20 字。工作集最多 32 字，可选已有名称。仅保留在本次浏览器会话的扩展中，留空保存可清除。</small>
+        <label id="stepLabel" for="nextStep">下一步 · 填写或改写后标为待跟进</label>
+        <input id="nextStep" maxlength="48" autocomplete="off" spellcheck="false" aria-describedby="notePrivacy">
+        <small id="notePrivacy">备注 20 字，工作集 32 字，下一步 48 字。仅保留在本次浏览器会话的扩展中，留空保存可清除。请勿填写密码或网址。</small>
         <button type="button" id="saveNote">保存</button>
         <button type="button" id="cancelNote">取消</button>
         <div id="fileGroup" hidden>
@@ -61,7 +67,7 @@
     <button type="button" id="check" hidden>重新检查对话和项目</button>
     <small id="checkResult" role="status"></small>
     <small id="focus" role="status"></small>
-    <p id="intro">给 Chrome 标签组命名。桌宠优先使用组名，其次识别网页明确标注的项目。点「归类」可建立跨 AI 工作集。选择「跟随此组」后，新加入该组的对话自动归类。工作集只在扩展里显示。</p>
+    <p id="intro">桌宠优先使用 Chrome 标签组名，其次识别网页明确标注的项目。点「归类」可建立跨 AI 工作集、写下下一步。选择「跟随此组」后，新加入该组的对话自动归类。工作集和下一步只在扩展里显示。</p>
     <button type="button" id="pair">从本机文件配对</button>
     <input id="file" type="file" accept=".json" hidden>
     <small id="path">选择桌宠的 pet-connection.json。仅在本机读取，无需粘贴令牌。</small>

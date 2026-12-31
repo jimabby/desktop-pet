@@ -50,9 +50,15 @@ small:not([hidden]) { display:block }
 [data-site="grok"] { --accent:#35404d; --tint:#e9eef1 }
 #chatFilters button { border-radius:14px; padding:4px 9px; font-size:12px; color:var(--accent); background:var(--tint) }
 #chatFilters button[aria-pressed="true"] { background:var(--accent); color:white }
+#taskFilters:not([hidden]) { display:flex; gap:5px; margin:6px 0 4px }
+#taskFilters button { flex:1; padding:5px; font-size:12px; background:#eef6f0; color:#175b47 }
+#taskFilters button[aria-pressed="true"] { background:#175b47; color:white }
 #chatList > div[hidden] { display:none }
 #chatList { overflow-y:auto; max-height:235px; padding:0 8px }
-#chatList > div { display:flex; gap:4px; margin:4px 0 }
+#chatList > div { display:grid; grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto auto; gap:4px; margin:4px 0 }
+#chatList button:first-child, #chatList button:nth-child(2):last-child { grid-row:1/-1 }
+#chatList .next-step { grid-column:1/-1; padding:3px 6px; background:#fff4df; color:#744019; border-radius:6px; overflow-wrap:anywhere; font-size:12px }
+#chatList .next-step.complete { background:#e5f3ed; color:#175b47; font-weight:500 }
 #chatList button, #cancelNote { background:#eef6f0; color:#153f36; font-size:12px; padding:7px; flex:none }
 #chatList button:first-child { border-left:3px solid var(--accent); background:var(--tint); flex:1; min-width:0; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:2px 6px; text-align:left; font-size:14px }
 #chatList button:disabled { opacity:0.6 }
