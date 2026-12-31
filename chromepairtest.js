@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 async function test(language) {
   const read = file => fs.readFileSync(__dirname + '/hooks/chrome/' + file, 'utf8');
   const fields = new Map([...read('options.html').matchAll(/ id="([^"]+)"/g)]
-    .map(([,id]) => [id,{ children:[], replaceChildren(){this.children=[];}, append(x){ this.children.push(x); },
+    .map(([,id]) => [id,{ children:[], setAttribute(k,v){this[k]=v;},replaceChildren(){this.children=[];}, append(x){ this.children.push(x); },
       focus(){}, select(){}, textContent:'', value:'' }]));
   const heading = read('options.html').match(/<h1 id="heading">([^<]+)</)[1];
   fields.get('heading').textContent = heading;
@@ -120,6 +120,34 @@ async function test(language) {
   const visible = () => get('chatList').children.filter(item => !item.hidden);
   assert.equal(get('finder').hidden,false);
   assert.equal(visible().length,6);
+  const filters = get('chatFilters');
+  const chip = key => filters.children.find(c => c['data-site']===key);
+  assert.equal(filters.hidden,false);
+  for (const site of providers) {
+    assert.equal(chip(site).textContent.split(' ').at(-1),site==='gemini'?'2':'1');
+    chip(site).click();
+    assert.equal(chip(site)['aria-pressed'],'true');
+    assert.ok(visible().length && visible().every(c => c['data-site']===site));
+  }
+  assert.ok(providers.every(s => get(s).checked));
+  chip('recent').click();
+  assert.equal(visible().length,1);
+  assert.equal(visible()[0]['data-site'],'gemini');
+  chip('hasNote').click();
+  assert.equal(visible().length,6);
+  chip('claude').click();
+  find('北街 红桥');
+  assert.equal(visible().length,0);
+  assert.equal(chip('claude').textContent,'Claude 0');
+  assert.equal(chip('').textContent,ui('全部 4','All 4'));
+  press();
+  assert.equal(returns.length,1);
+  press('Escape');
+  assert.equal(visible().length,6);
+  const stale = chip('grok');
+  await get('chats').ontoggle();
+  stale.click();
+  assert.equal(visible().length,6);
   find('北街 白塔');
   assert.equal(visible().length,2);
   press();
@@ -150,6 +178,15 @@ async function test(language) {
   press('Escape');
   assert.equal(visible().length,6);
   assert.equal(q.value,'');
+  chip('deepseek').click();
+  await get('chats').ontoggle();
+  assert.equal(visible().length,1);
+  assert.equal(chip('deepseek')['aria-pressed'],'true');
+  press();
+  assert.equal(returns.pop(),'peer4');
+  assert.equal(returns.length,3);
+  await new Promise(resolve=>setImmediate(resolve));
+  console.log('PASS five provider filters, counts, exact switch and stale chip',language);
   extra = [];
   await get('chats').ontoggle();
   press();
@@ -161,6 +198,8 @@ async function test(language) {
   assert.equal(returns.length,3);
   assert.equal(q.value,'');
   assert.equal(get('finder').hidden,true);
+  assert.equal(filters.hidden,true);
+  assert.equal(filters.children.length,0);
   get('chats').open=true;
   await get('chats').ontoggle();
   console.log('PASS chat search, ambiguous names, Chinese input, exact ticket and clearing',language);

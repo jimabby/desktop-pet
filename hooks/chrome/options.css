@@ -29,15 +29,24 @@ small:not([hidden]) { display:block }
 #finder { padding:0 12px 4px }
 #findLabel { margin:0 0 4px }
 #matchCount:not(:empty) { margin-top:3px }
+#chatFilters:not([hidden]) { display:flex; flex-wrap:wrap; gap:5px; margin:8px 0 4px }
+#chats { --accent:#175b47; --tint:#e7f4ed }
+[data-site="chatgpt"] { --accent:#087456; --tint:#e2f6ed }
+[data-site="claude"] { --accent:#9c4523; --tint:#fceade }
+[data-site="gemini"] { --accent:#5144a6; --tint:#f0ebff }
+[data-site="deepseek"] { --accent:#215baa; --tint:#e8f2ff }
+[data-site="grok"] { --accent:#35404d; --tint:#e9eef1 }
+#chatFilters button { border-radius:14px; padding:4px 9px; font-size:12px; color:var(--accent); background:var(--tint) }
+#chatFilters button[aria-pressed="true"] { background:var(--accent); color:white }
 #chatList > div[hidden] { display:none }
 #chatList { overflow-y:auto; max-height:235px; padding:0 8px }
 #chatList > div { display:flex; gap:4px; margin:4px 0 }
 #chatList button, #cancelNote { background:#eef6f0; color:#153f36; font-size:12px; padding:7px; flex:none }
-#chatList button:first-child { flex:1; min-width:0; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:2px 6px; text-align:left; font-size:14px }
+#chatList button:first-child { border-left:3px solid var(--accent); background:var(--tint); flex:1; min-width:0; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:2px 6px; text-align:left; font-size:14px }
 #chatList button:disabled { opacity:0.6 }
 #chatList strong { overflow-wrap:anywhere }
 #chatList small { grid-row:2; grid-column:1/-1; font-weight:400 }
-#chatList span { grid-row:1; grid-column:2; color:#175b47; font-size:12px }
+#chatList span { grid-row:1; grid-column:2; color:var(--accent); font-size:12px }
 #noteEditor { padding:0 12px }
 #noteEditor small { margin:4px 0 }
 #chatHint { margin:4px 12px 8px }

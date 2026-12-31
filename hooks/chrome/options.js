@@ -28,6 +28,8 @@ if (!zh) {
 
 const names = {chatgpt:'ChatGPT',claude:'Claude',grok:'Grok',gemini:'Gemini',deepseek:'DeepSeek'};
 const sites = Object.keys(names);
+const filters = el('chatFilters');
+if (!zh) filters.setAttribute('aria-label','Filter chats');
 function focused(target) {
   const name = names[target?.source];
   el('focus').textContent = !enabled || !name || !el(target.source).checked ? '' :
@@ -83,17 +85,68 @@ function editNote(row, request) {
 // Search only the open list. Never send a query or choose a tab by name.
 const finder = el('finder'), query = el('findChat'), result = el('matchCount');
 const fold = text => text.normalize('NFKC').toLowerCase();
-let entries = [], single = null;
+let entries = [], single = null, scope = '', chips = [];
+function resetScope() {
+  scope = '';
+  chips = [];
+  filters.hidden = true;
+  filters.replaceChildren();
+}
+// Scope only the visible conversation list. Site permissions and the
+// desktop task panel stay unchanged when switching providers here.
+function showFilters(request) {
+  const kinds = sites.filter(s => entries.some(e => e.source === s));
+  if (kinds.length < 2 && !entries.some(e => e.recent) && !entries.some(e => e.hasNote)) {
+    resetScope();
+    return;
+  }
+  const options = [['',label('全部','All')]];
+  if (kinds.length > 1) for (const s of kinds) options.push([s,names[s]]);
+  if (entries.some(e => e.recent)) options.push(['recent',label('上次切回','Last switch')]);
+  if (entries.some(e => e.hasNote)) options.push(['hasNote',label('有备注','Labeled')]);
+  if (entries.length < 2) { resetScope(); return; }
+  if (!options.some(([k]) => k === scope)) scope = '';
+  for (const [key,title] of options) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.setAttribute('data-site',key);
+    chip.setAttribute('aria-controls','chatList');
+    chip.onclick = () => {
+      if (request !== listRequest || !chats.open || chats.hidden || filters.hidden) return;
+      scope = key;
+      closeEditor();
+      hint.textContent = '';
+      filterChats();
+      query.focus();
+    };
+    filters.append(chip);
+    chips.push({key,chip,title});
+  }
+  filters.hidden = false;
+}
+function inScope(entry, key) {
+  return !key || entry.source === key || (key === 'recent' && entry.recent) ||
+    (key === 'hasNote' && entry.hasNote);
+}
 function filterChats() {
   const terms = fold(query.value).trim().split(/\s+/).filter(Boolean);
   let count = 0;
   single = null;
-  for (const {item, button, fields} of entries) {
-    item.hidden = !terms.every(t => fields.some(f => f.includes(t)));
+  const found = [];
+  for (const entry of entries) {
+    const {item,button,fields} = entry;
+    const match = terms.every(t => fields.some(f => f.includes(t)));
+    if (match) found.push(entry);
+    item.hidden = !match || !inScope(entry,scope);
     if (!item.hidden && ++count === 1) single = button;
   }
-  if (count !== 1 || !terms.length) single = null;
-  result.textContent = !terms.length ? '' : !count
+  for (const {key,chip,title} of chips) {
+    const total = found.filter(entry => inScope(entry,key)).length;
+    chip.textContent = title + ' ' + total;
+    chip.setAttribute('aria-pressed',String(scope === key));
+  }
+  if (count !== 1 || (!terms.length && !scope)) single = null;
+  result.textContent = !terms.length && !scope ? '' : !count
     ? label('没有匹配的对话，试试更短的关键词。','No matches. Try a shorter search.')
     : count === 1 ? label('找到 1 个对话，按回车切回。','One match. Press Enter to return.')
     : label('找到 ' + count + ' 个对话，点选一个。', count + ' matches. Choose a chat.');
@@ -105,8 +158,9 @@ query.oninput = () => {
 };
 query.onkeydown = event => {
   if (event.isComposing || event.keyCode === 229 || event.repeat) return;
-  if (event.key === 'Escape' && query.value) {
+  if (event.key === 'Escape' && (query.value || scope)) {
     event.preventDefault();
+    scope = '';
     query.value = '';
     query.oninput();
   } else if (event.key === 'Enter') {
@@ -120,9 +174,13 @@ async function renderChats() {
   list.replaceChildren();
   hint.textContent = '';
   entries = [];
+  chips = [];
+  filters.hidden = true;
+  filters.replaceChildren();
   single = null;
   result.textContent = '';
   if (!enabled || chats.hidden || !chats.open) {
+    scope = '';
     finder.hidden = true;
     query.value = '';
     return;
@@ -131,6 +189,7 @@ async function renderChats() {
   try { cards = await chrome.runtime.sendMessage({type:'pet-chat-list'}); } catch {}
   if (request !== listRequest || !chats.open || chats.hidden) return;
   if (!Array.isArray(cards) || !cards.length) {
+    scope = '';
     finder.hidden = true;
     query.value = '';
     hint.textContent = label('列表更新中，请重新检查。','Updating. Check again in a moment.');
@@ -163,14 +222,17 @@ async function renderChats() {
     edit.type = 'button';
     edit.textContent = row.note ? label('修改','Edit') : label('备注','Label');
     edit.setAttribute('aria-label', edit.textContent + ' ' + names[row.source] + ' #' + row.suffix);
-    edit.onclick = () => editNote(row,request);
+    edit.onclick = () => { if (!item.hidden) editNote(row,request); };
     const item = document.createElement('div');
+    item.setAttribute('data-site',row.source);
+    button.setAttribute('aria-label',project.textContent + ' · ' + detail.textContent + ' · ' + action.textContent);
     item.append(button,edit);
     list.append(item);
-    entries.push({item,button,fields:[row.project, names[row.source], row.note, '#' + row.suffix].filter(Boolean).map(fold)});
+    entries.push({item,button,source:row.source,recent:!!row.recent,hasNote:!!row.note,fields:[row.project, names[row.source], row.note, '#' + row.suffix].filter(Boolean).map(fold)});
   }
   finder.hidden = !entries.length;
   if (finder.hidden) query.value = '';
+  showFilters(request);
   filterChats();
 }
 chats.ontoggle = renderChats;
