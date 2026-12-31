@@ -12,6 +12,11 @@
       <h1 id="heading">切回 AI 对话</h1>
     </header>
     <div id="status" role="status" aria-live="polite"></div>
+    <div id="guestMode">
+      <label><input type="checkbox" id="guestOnly" disabled autocomplete="off" aria-describedby="guestOnlyHint"><b id="guestOnlyLabel">仅限访客</b></label>
+      <small id="guestOnlyHint">仅列出有明确访客迹象的对话。切换会清除旧任务卡、备注与工作集。建议在独立、未登录的 Chrome 资料中启用后再配对。</small>
+      <small id="guestOnlyInfo" hidden>只认 Chrome 组名，不读标题和网页项目。ChatGPT 需另开下方访客卡，只发匿名标识。其他站点向本机桌宠发送已确认访客的规范对话地址与组名。未确认页面不发送。</small>
+    </div>
     <details id="chats" hidden>
       <summary id="chatsLabel">查看项目并切回对话</summary>
       <small id="returnHint">「回对话」已检测到独立地址和输入区。「回页面」仅定位原标签。点「复核」可单独检查旧标签，不会刷新。选工作集后点 AI 名称即可跨站切换。</small>

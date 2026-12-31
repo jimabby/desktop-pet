@@ -91,3 +91,11 @@ small:not([hidden]) { display:block }
 #guestChoice { border-top:1px solid #d8efe1; padding-top:6px }
 #guestChoice b { font-weight:600 }
 #focus:not(:empty) { padding:6px; text-align:center; color:#165742 }
+
+#guestMode { padding:9px 12px; margin-top:10px; border:1px solid #bddbcd; border-radius:11px; background:#fff }
+#guestMode:has(input:checked) { background:#e3f3e9; border-color:#428665 }
+#guestMode label { display:flex; align-items:center; gap:8px; margin:0; cursor:pointer }
+#guestOnly { width:16px; height:16px; margin:0; accent-color:#175b47 }
+#guestOnlyInfo { border-top:1px solid #bddbcd; padding-top:6px; margin-top:6px; color:#175b47 }
+#previewChoice[hidden], #peekHint[hidden], #returnHint[hidden] { display:none }
+#chatList button:only-child { grid-column:1/-1 }

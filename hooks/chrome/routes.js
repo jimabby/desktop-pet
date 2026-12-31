@@ -73,13 +73,23 @@
       if (current?.guest && tab.discarded) return null;
       return tab.pendingUrl && !same(current, tabRoute(tab.pendingUrl)) ? null : current;
     }
+    // A candidate only. The current top frame must also attest that a
+    // signed-out conversation (not a challenge or account menu) is visible.
+    function guestCandidate(raw) {
+      const r = tabRoute(raw);
+      if (!r || (r.source === 'chatgpt' && !r.guest)) return null;
+      const url = new URL(raw);
+      if (r.source === 'gemini' && !/^\/app\//.test(url.pathname)) return null;
+      if ([...url.searchParams.keys()].some(k => /^(authuser|account|login_hint|session|token|code|access_token)$/i.test(k))) return null;
+      return r;
+    }
     function projectName(raw, token) {
       if (typeof raw !== 'string') return '';
       const value = raw.trim().replace(/[ \t]+/g,' ');
       if (token && value.includes(token)) return '';
       return /^(?:(?:项目|Project) #[0-9a-f]{8}|[\p{L}\p{N}][\p{L}\p{M}\p{N} ._+&()（）·'’-]{0,47})$/u.test(value) ? value : '';
     }
-    return { route, same, chat, projectName, patterns, provider, scopeTag, gated };
+    return { route, same, chat, projectName, patterns, provider, scopeTag, gated, guestCandidate };
   })();
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else globalThis.PetChats = api;

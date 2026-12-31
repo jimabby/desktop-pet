@@ -927,6 +927,79 @@ async function run() {
     await until(() => state.status?.count === 1 && waiting(), 'Grok only');
     assert.equal(await jump(last),false);
     assert.equal(await name((await popup(cards))[0],'Disconnect',{},'Local only'),true);
+    // Strict mode never inherits ordinary approval, group or label evidence.
+    const prior = (await popup(cards))[0], oldDesktop=bridge.list()[0];
+    const strict = value=>{
+      prefs.guestOnly=value;
+      chrome.storage.onChanged.emit({guestOnly:{newValue:value}},'local');
+    };
+    strict(true);
+    await until(()=>state.status?.guestOnly && state.status.count===0 && !bridge.list().length,'Guest-only reset');
+    assert.equal(await pick(prior),false);
+    assert.equal(await jump(oldDesktop),false);
+    assert.equal(state.notes,undefined);
+    assert.equal(state.names,undefined);
+    assert.equal(await popup(preview),false);
+    for (const provider of ['chatgpt','gemini','claude','deepseek']) allow(provider,true);
+    offer(true);
+    const guestGem={id:75,windowId:35,groupId:8,status:'complete',url:'https://gemini.google.com/app/ab89123456789012'};
+    const guestGPT={id:76,windowId:36,groupId:-1,status:'complete',url:'https://chatgpt.com/uc/'+randomUUID()};
+    const reported=[guestGem,guestGPT];
+    const fixtures=[...reported,
+      {...guestGem,id:77,url:links[3]}, // /u/2/ account route
+      {...guestGem,id:78,url:guestGem.url+'?authuser=0'},
+      {...guestGem,id:79,url:links[1]}, // account / blocked
+      {...guestGem,id:80,url:links[4]}, // receiver from another document
+      {...guestGem,id:81,url:links[5]}, // signed-in ChatGPT route
+      {...guestGem,id:82,discarded:true},
+      {...guestGem,id:83,url:links[2]} // old document without a receiver
+    ];
+    let proof='guest';
+    for (const t of fixtures){
+      if(t.id===83) continue;
+      receivers.set(t.id,async (message,options)=>{
+        if(message.type!=='pet-guest-check')return;
+        assert.equal(options.frameId,0);
+        assert.deepEqual(Object.keys(message),['type']);
+        return {signal:t.id===79?'blocked':t.id===75?proof:'guest',
+          tag:t.id===80?'wrong':await require('./hooks/chrome/routes').scopeTag(t.url)};
+      });
+    }
+    tabs.push(...fixtures);
+    chrome.tabs.onCreated.emit(guestGem);
+    await until(()=>state.status?.guestOnly && state.status.count===2 && waiting(),'Two verified guest routes');
+    assert.ok(state.status.excluded.some(r=>r.includes('blocked')));
+    assert.ok(state.status.excluded.some(r=>r.includes('silent')));
+    assert.ok(state.status.excluded.some(r=>r.includes('route')));
+    const isolated=await popup(cards);
+    assert.deepEqual(Array.from(isolated,r=>r.source),['gemini','chatgpt']);
+    assert.ok(isolated.every(r=>r.verifiedGuest && r.type==='guest'));
+    assert.equal(isolated[0].project,groupTitle);
+    assert.equal(await name(isolated[0],'Should fail'),false);
+    assert.ok(!JSON.stringify([state,isolated,bridge.list()]).includes(guestGPT.url));
+    assert.ok(!JSON.stringify([state,isolated]).includes(guestGem.url));
+    assert.deepEqual(bridge.list().map(x=>x.projectSource),['group','guest']);
+    assert.ok(!pageMessages.some(([id,kind])=>id>=75 && kind==='pet-project-rescan'));
+    assert.ok(!pageMessages.some(([id,kind])=>[77,78,81,82].includes(id)&&kind==='pet-guest-check'));
+    assert.equal(await jump(bridge.list()[0]),true);
+    assert.equal(await pick(isolated[1]),true);
+    assert.deepEqual(calls.splice(0),[['tab',75],['window',35],['tab',76],['window',36]]);
+    proof='blocked';
+    assert.equal(await pick(isolated[0]),false,'Reconfirm current access on every jump');
+    assert.deepEqual(calls,[]);
+    await until(()=>state.status?.count===1 && bridge.list().length===1,'Blocked SPA revoked');
+    proof='guest';
+    await popup({type:'pet-check-sites'});
+    await until(()=>state.status?.count===2 && bridge.list().length===2,'Verified after site check');
+    assert.equal(await pick(isolated[0]),false,'Revoked ticket cannot be reused');
+    receivers.delete(guestGPT.id);
+    assert.equal((await popup(cards)).length,1,'No receiver, no card');
+    assert.equal(await pick(isolated[1]),false);
+    for(const t of fixtures){receivers.delete(t.id);closeTab(t);}
+    await until(()=>state.status?.count===0 && !bridge.list().length,'Last verified guest closes');
+    strict(false);
+    await until(()=>state.status?.count===1 && !state.status.guestOnly && bridge.list().length===1,'Ordinary behavior restored');
+    console.log('PASS guests only, active guest proofs, missing receiver, account and gate refusal, desktop return and revoked tickets');
     prefs.enabled = false;
     chrome.storage.onChanged.emit({enabled:{}},'local');
     await vm.runInContext('configured',env);

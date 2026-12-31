@@ -529,6 +529,82 @@ async function checkChromeProject() {
   assert.equal(response.tag,await require('./hooks/chrome/routes.js').scopeTag('abcdef'));
   assert.doesNotMatch(JSON.stringify(response), /abcdef|g-p-/);
 }
-checkChromeProject().then(() => {
+async function checkGuestControls() {
+  const routes=require('./hooks/chrome/routes.js');
+  const content=readFileSync(require.resolve('./hooks/chrome/project.js'),'utf8');
+  const positive=[
+    ['https://chatgpt.com/uc/'+a,'login-button'],
+    ['https://gemini.google.com/app/1234567890abcdef','ServiceLogin'],
+    ['https://claude.ai/chat/'+a,'header a[href="/login"]'],
+    ['https://grok.com/c/'+b,'accounts.x.ai/sign-in'],
+    ['https://chat.deepseek.com/a/chat/s/'+a,'/sign_in']
+  ];
+  for(const [url,marker] of positive){
+    let receive, sign=true, account=false, message=false, gate=false, input=true, modal=false, joined=true, bare='';
+    const control={
+      get textContent(){assert.fail('No text');},get value(){assert.fail('No values');},
+      getAttribute(){assert.fail('No account or link data');},
+      closest:sel=>message&&sel.includes('article')?{}:null,getClientRects:()=>[{}]
+    };
+    const other=Object.create(control);
+    const document={body:{},readyState:'complete',get title(){assert.fail('No titles');},
+      evaluate(xpath,node,ns,kind){
+        assert.equal(kind,3);
+        assert.ok(!message && !account && !gate);
+        const phrase=node===control || marker==='ServiceLogin' ? (bare==='zh'?'登录':'Log in') : (bare==='zh'?'免费注册':'Sign up for free');
+        return {booleanValue:xpath.includes('"'+phrase+'"')};
+      },
+      querySelector(sel){return (sel.includes('profile-button')?account:sel.includes('challenge-form')?gate:input)?control:null;},
+      querySelectorAll(sel){
+        assert.ok(!sel.includes('project-'));
+        if(sel.includes('dialog[open]'))return modal?[control]:[];
+        if(sel.includes('conversation-header-actions'))return bare && sign?(joined?[control,other]:[control]):[];
+        if(sel.includes('signup-button'))return !bare && joined?[other]:[];
+        if(bare && sel.includes(marker))return [];
+        if(sel.includes('gemini.google.com/#'))return bare && sign?[control]:[];
+        if(sel==='button,[role="button"]')return bare && joined?[other]:[];
+        return (sel.includes(marker)?sign:sel.includes('prompt-textarea')?input:false)?[control]:[];
+      }};
+    vm.runInNewContext(content,{PetChats:routes,location:new URL(url),document,navigator:{language:'en'},window:{addEventListener(){}},
+      chrome:{runtime:{id:'test',onMessage:{addListener(fn){receive=fn}},sendMessage:async()=>false}},
+      MutationObserver:class{observe(){}disconnect(){}},clearTimeout,setTimeout});
+    await Promise.resolve();
+    const check=()=>new Promise(resolve=>receive({type:'pet-guest-check'},{id:'test'},resolve));
+    const fresh=await check();
+    assert.equal(fresh.signal,'guest');
+    assert.equal(fresh.tag,await routes.scopeTag(url));
+    assert.deepEqual(Object.keys(fresh),['tag','signal']);
+    account=true;assert.equal((await check()).signal,'blocked');
+    account=false;gate=true;assert.equal((await check()).signal,'blocked');
+    gate=false;sign=false;assert.equal((await check()).signal,'signin');
+    sign=true;input=false;assert.equal((await check()).signal,'input');
+    input=true;modal=true;assert.equal((await check()).signal,'overlay');
+    modal=false;message=true;assert.equal((await check()).signal,'input');
+    if(marker==='login-button'){
+      message=false;joined=false;assert.equal((await check()).signal,'signin');
+      for (bare of ['zh','en']){
+        joined=true;assert.equal((await check()).signal,'guest');
+        account=true;assert.equal((await check()).signal,'blocked');account=false;
+        joined=false;assert.equal((await check()).signal,'signin');
+      }
+      console.log('PASS anonymous ChatGPT requires distinct signed-out buttons, including plain Chinese and English controls');
+    } else if(marker==='ServiceLogin'){
+      message=false;
+      for (bare of ['zh','en']){
+        joined=true;sign=true;assert.equal((await check()).signal,'guest');
+        message=true;assert.equal((await check()).signal,'input');message=false;
+        account=true;assert.equal((await check()).signal,'blocked');account=false;
+        joined=false;assert.equal((await check()).signal,'signin');
+        joined=true;sign=false;assert.equal((await check()).signal,'signin');
+      }
+      console.log('PASS anonymous Gemini requires a separate login button and hash link without an account or message');
+    }
+  }
+  for(const value of ['https://chatgpt.com/c/'+a,'https://chatgpt.com/uc/'+a+'?__cf_chl_tk=x',
+    'https://gemini.google.com/u/0/app/1234567890abcdef','https://gemini.google.com/app/1234567890abcdef?authuser=0','https://claude.ai/login'])
+    assert.equal(routes.guestCandidate(value),null);
+  console.log('PASS five simulated sites require visible guest control and input, no title, body, values, account data or form access');
+}
+checkChromeProject().then(checkGuestControls).then(() => {
   console.log('Web task tests passed (five simulated providers, automatic and manual status, local tracker, Chrome project changes).');
 }).catch(error => { console.error(error); process.exitCode = 1; });

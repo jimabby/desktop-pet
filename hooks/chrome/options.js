@@ -27,6 +27,9 @@ if (!zh) {
     path: 'Select Desktop Pet’s pet-connection.json on this device. No upload or clipboard needed.',
     portLabel: 'Local port', tokenLabel: 'Local token',
     connect: 'Save and enable', disconnect: 'Disable and clear token',
+    guestOnlyLabel: 'Guests only',
+    guestOnlyHint: 'Show chats with clear guest signals only. Switching clears earlier cards, labels and worksets. Use a separate signed-out Chrome profile and enable before pairing.',
+    guestOnlyInfo: 'Chrome groups only. No tab titles or site projects. Enable ChatGPT guest cards separately for anonymous returns. For other verified guests the local pet receives the canonical chat link and group name. Unknown pages are excluded.',
     guestLabel: 'Show ChatGPT guest cards in Desktop Pet',
     guestHint: 'Send only the tab number and a random ID to the local app to return to open guest chats. Off by default.',
     privacy: 'Guest links stay in this extension. When enabled, this extension sends the canonical saved chat link, tab ID, random revision, AI name and project to the local app. It ignores incognito tabs and messages. Tab titles are used only for temporary previews. The token stays in local extension storage on this browser.'
@@ -237,6 +240,7 @@ const sourceHelp = {
 };
 function showSources() {
   for (const [key,title] of Object.entries(sourceLabels)) {
+    if (guestOnly.checked && !['','group','guest'].includes(key)) continue;
     if (key && key !== 'auto' && key !== 'ready' && key !== sourceScope && !entries.some(e => e.origins.includes(key))) continue;
     const option = document.createElement('option');
     option.value = key;
@@ -513,8 +517,10 @@ async function renderChats() {
     query.value = '';
     return;
   }
+  const strict = guestOnly.checked === true;
+  if (strict) peek.checked = false;
   const show = peek.checked === true;
-  el('findLabel').textContent = show ? label('搜索标题、项目或同名序号（如 同名2）','Find a title, project or order (e.g. same2)') :
+  el('findLabel').textContent = strict ? label('搜索 Chrome 组名、AI 或访客编号','Find a Chrome group, AI or guest number') : show ? label('搜索标题、项目或同名序号（如 同名2）','Find a title, project or order (e.g. same2)') :
     label('搜索项目、工作集、AI、备注或下一步','Find a project, workset, AI, label or step');
   let cards;
   try { cards = await chrome.runtime.sendMessage({type:show ? 'pet-chat-preview' : 'pet-chat-list'}); } catch {}
@@ -539,7 +545,7 @@ async function renderChats() {
     totals.set(key,(totals.get(key) || 0) + 1);
   }
   for (const row of cards) {
-    if (!sites.includes(row.source) || !el(row.source).checked) continue;
+    if (!sites.includes(row.source) || !el(row.source).checked || strict !== !!row.verifiedGuest) continue;
     const button = document.createElement('button');
     button.type = 'button';
     const project = document.createElement('strong');
@@ -557,9 +563,10 @@ async function renderChats() {
       'W' + preview.window + ' Tab' + preview.position) : '';
     caption.className = duplicate ? 'preview duplicate' : 'preview';
     caption.textContent = ordinal + (preview?.caption || '');
-    const grouped = row.type === 'group';
-    const pageType = grouped ? row.pageType || 'pending' : row.type;
-    const evidence = grouped ? sourceLabels.group + ' · ' + (pageType === 'auto' ?
+    const grouped = row.type === 'group' || (strict && !!row.groupKey);
+    const pageType = strict ? 'guest' : grouped ? row.pageType || 'pending' : row.type;
+    const evidence = strict ? ((grouped ? sourceLabels.group + ' · ' : '') +
+      (row.source==='chatgpt' && !guestSynced ? origins.guest : label('访客 · 已连桌宠','Guest · paired'))) : grouped ? sourceLabels.group + ' · ' + (pageType === 'auto' ?
       label('网页也有项目名','Site name also detected') : origins[pageType]) : origins[pageType];
     detail.textContent = (row.project ? names[row.source] + ' · ' : '') + evidence + ' · #' + row.suffix +
       (position ? ' · ' + position : '') +
@@ -613,7 +620,7 @@ async function renderChats() {
     const item = document.createElement('div');
     item.setAttribute('data-site',row.source);
     button.setAttribute('aria-label',[project.textContent,caption.textContent,detail.textContent,manual.textContent,stepLine.textContent,action.textContent].filter(Boolean).join(' · '));
-    const controls = [button,edit];
+    const controls = strict ? [button] : [button,edit];
     if (row.step) {
       const mark = document.createElement('button');
       mark.type = 'button';
@@ -682,7 +689,7 @@ async function renderChats() {
     entries.push({item,button,source:row.source,duplicate,recent:!!row.recent,hasNote:!!row.note,workset:row.workset || '',
       origins:['',pageType,...(target==='guest' ? [] : [target]),...(grouped ? ['group'] : []),row.workset ? (row.automatic ? 'follow' : 'manual') : 'unassigned'],
       task:row.step ? (row.done ? 'done' : 'pending') : '',
-      previous:!!row.backId,group:row.type === 'group' ? row.groupKey : '',project:row.project,suffix:row.suffix,
+      previous:!!row.backId,group:grouped ? row.groupKey : '',project:row.project,suffix:row.suffix,
       target:row.ticket + '/' + (row.editId || '') + '/' + target,
       fields:[row.project, row.workset, names[row.source], row.note, row.step, '#' + row.suffix,caption.textContent,position,
         duplicate && 'same' + rank,duplicate && '同名' + rank].filter(Boolean).map(fold)});
@@ -700,14 +707,20 @@ function hideChats() { chats.open = false; void renderChats(); }
 document.addEventListener?.('visibilitychange', () => { if (document.hidden) hideChats(); });
 globalThis.addEventListener?.('pagehide',hideChats);
 let enabled = false, guestSynced = false;
-const guestCards = el('guestCards');
+const guestCards = el('guestCards'), guestOnly = el('guestOnly');
 function status(state) {
+  const strict = !!guestOnly.checked;
+  if (state && !state.error && !!state.guestOnly !== strict) state = null;
+  el('guestOnlyInfo').hidden = !strict;
+  for (const id of ['intro','returnHint','previewChoice','peekHint','privacy']) el(id).hidden = strict;
+  if (strict) peek.checked = false;
   guestSynced = enabled && el('chatgpt').checked && guestCards.checked && !!state?.guestAccepted;
   const on = enabled && !state;
   let text = on ? label('正在连接…', 'Connecting…') : label('已关闭', 'Disabled');
   if (enabled && state) {
     if (!sites.some(site => el(site).checked)) text = label('所有站点已暂停', 'All sites paused');
     else if (state.error) text = label('未连上桌宠，请检查桌宠、端口和令牌。', 'Check that Desktop Pet is running and the port and token match.');
+    else if (strict) text = label('仅限访客 · 已确认 '+state.count+' 个 · 仅使用 Chrome 标签组','Guests only · '+state.count+' confirmed · Chrome groups only');
     else if (!state.count) text = label('已连接桌宠，请打开有独立网址的 AI 对话。', 'Connected. Open an AI chat with its own link.');
     else {
       const groups = state.sources?.filter(([,kind]) => kind === 'group').length || 0;
@@ -728,7 +741,7 @@ function status(state) {
   el('check').hidden = !enabled || !sites.some(site => el(site).checked);
   if (el('check').hidden) el('checkResult').textContent = '';
   el('landing').hidden = true;
-  el('gates').hidden = !enabled || !state?.blocked?.some(site => el(site)?.checked);
+  el('gates').hidden = strict || !enabled || !state?.blocked?.some(site => el(site)?.checked);
   el('pending').hidden = !enabled || !state?.sources?.some(([site,type,page]) => (page || type) === 'pending' && el(site)?.checked);
   for (const key of sites) {
     const value = el(key + 'State');
@@ -737,7 +750,7 @@ function status(state) {
       continue;
     }
     const types = state?.sources?.filter(row => row[0] === key).flatMap(row => row.slice(1)) || [];
-    const details = [['guest',guestSynced ? label('访客 · 已连桌宠','guest · paired') : label('访客 · 仅限扩展','guest · extension only')],['group',label('Chrome 组','Chrome group')],['auto',label('网页项目名','site project')],['code',label('项目代号','project code')],
+    const details = [['guest',guestSynced || (strict && key!=='chatgpt') ? label('访客 · 已连桌宠','guest · paired') : label('访客 · 仅限扩展','guest · extension only')],['group',label('Chrome 组','Chrome group')],['auto',label('网页项目名','site project')],['code',label('项目代号','project code')],
       ['none',label('未检出项目名','no site name')],['pending',label('网页待确认','site pending')]]
       .map(([type,title]) => [types.filter(t => t === type).length,title])
       .filter(([count]) => count).map(([count,title]) => title + ' ' + count);
@@ -746,7 +759,19 @@ function status(state) {
       const n = targets.filter(([,type])=>type===kind).length;
       if (n) details.unshift(title+' '+n);
     }
-    if (state?.blocked?.includes(key)) details.push(label('需登录或验证','Sign-in or verification'));
+    if (strict && state?.openSites?.includes(key)) {
+      const names={
+        route:label('非访客地址或未就绪','No guest address or not ready'),
+        silent:label('页面未响应','Page not responding'),
+        blocked:label('账号或验证控件','Account or verification controls'),
+        overlay:label('有弹窗','Dialog open'),
+        input:label('缺少可用输入区','No usable input'),
+        signin:key==='chatgpt'?label('登录与注册按钮不全','Missing login or sign-up button'):label('未见登录入口','No sign-in control')
+      };
+      const reasons=state?.excluded?.find(row=>row[0]===key)?.slice(1).map(code=>names[code]).filter(Boolean)||[];
+      details.push(label('未确认 · 未发送','Unverified page excluded')+(reasons.length?' · '+reasons.join(' / '):''));
+    }
+    else if (state?.blocked?.includes(key)) details.push(label('需登录或验证','Sign-in or verification'));
     if (enabled && !details.length && state?.openSites?.includes(key)) {
       value.textContent = label('已打开 · 无对话地址','Open · no chat link');
       el('landing').hidden = false;
@@ -769,10 +794,12 @@ el('check').onclick = async () => {
 };
 
 async function load(keepPort = false) {
-  const prefs = await chrome.storage.local.get(['port','enabled','guestCards',...sites.map(site => 'allow.' + site)]);
+  const prefs = await chrome.storage.local.get(['port','enabled','guestCards','guestOnly',...sites.map(site => 'allow.' + site)]);
   if (!keepPort) el('port').value = prefs.port || 7337;
   enabled = !!prefs.enabled;
   for (const site of sites) el(site).checked = prefs['allow.' + site] !== false;
+  guestOnly.checked = prefs.guestOnly === true;
+  guestOnly.disabled = false;
   guestCards.checked = prefs.guestCards === true;
   guestCards.disabled = !enabled || !el('chatgpt').checked;
   const session = await chrome.storage.session.get(['status','lastFocus']);
@@ -780,18 +807,20 @@ async function load(keepPort = false) {
   focused(session.lastFocus);
   el('sites').disabled = false;
 }
-for (const site of [...sites,'guestCards']) {
+for (const site of [...sites,'guestCards','guestOnly']) {
   const input = el(site);
   input.onchange = async () => {
     const include = input.checked;
-    if (!include) { chats.open = false; void renderChats(); }
+    if (!include || site==='guestOnly') { chats.open = false; void renderChats(); }
+    if (site==='guestOnly') status(null);
     input.disabled = true;
     el('sitesError').textContent = '';
     try {
       // One key per site so concurrent popups cannot undo each other's choices.
-      await chrome.storage.local.set({ [site === 'guestCards' ? site : 'allow.' + site]: include });
+      await chrome.storage.local.set({ [sites.includes(site) ? 'allow.' + site : site]: include });
     } catch {
       input.checked = !include;
+      if (site==='guestOnly') void load(true);
       el('sitesError').textContent = label('站点设置未保存，请重试。','Could not save your selection. Please try again.');
     } finally {
       input.disabled = false;
@@ -800,7 +829,12 @@ for (const site of [...sites,'guestCards']) {
 }
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local') {
-    if ('enabled' in changes || 'port' in changes) void load();
+    if ('guestOnly' in changes) {
+      guestOnly.checked=changes.guestOnly.newValue===true;
+      chats.open=false;
+      status(null);
+      void load(true);
+    } else if ('enabled' in changes || 'port' in changes) void load();
     else if ('guestCards' in changes || sites.some(site => 'allow.' + site in changes)) void load(true);
   }
   if (area === 'session' && changes.lastFocus) focused(changes.lastFocus.newValue);
