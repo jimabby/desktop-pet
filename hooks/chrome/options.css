@@ -66,6 +66,9 @@ small:not([hidden]) { display:block }
 #chatList .next-step.complete { background:#e5f3ed; color:#175b47; font-weight:500 }
 #chatList button, #cancelNote { background:#eef6f0; color:#153f36; font-size:12px; padding:7px; flex:none }
 #chatList button:first-child { border-left:3px solid var(--accent); background:var(--tint); flex:1; min-width:0; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:2px 6px; text-align:left; font-size:14px }
+#chatList > .reviewTask { grid-template-rows:auto auto auto }
+#chatList button.review { color:#75441d; background:#fff0d9; padding:6px 8px }
+#reviewHint:not(:empty) { display:block; padding:8px 10px; background:#fff4df; color:#623d1b; border-radius:8px; margin:4px 8px }
 #chatList button:disabled { opacity:0.6 }
 #chatList strong { overflow-wrap:anywhere }
 #chatList small { grid-row:2; grid-column:1/-1; font-weight:400 }

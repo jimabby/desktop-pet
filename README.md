@@ -467,10 +467,16 @@ supported destination. Don't include credentials in URLs. The default
 
 桌宠识别 ChatGPT、Claude、Grok、Gemini、DeepSeek 的已保存对话。把不同网站的几个标签放进同一个命名标签组，就能按组名筛选。没有组名时，只尝试识别页面明确标出的项目或 ChatGPT 项目路径的短编号。检查完成且没有明确名称时显示「网页未检出项目名」。短编号只帮助区分会话。点「回原标签」，扩展会检查标签页和对话地址是否仍然匹配。失效时请刷新任务列表。扩展面板显示各站的识别数和最近一次切回结果。
 
+**复核旧页面（扩展 1.11.0）。** 在「查看项目并切回对话」中筛选「回页面」，点某一张卡旁的「复核」。扩展只向该标签的顶层页面发一次请求，查看是否有可见输入区、明确的项目名或登录验证界面。无需打开标题预览。检测到输入区后卡片会转入「回对话」，从当前「回页面」筛选中移出。Chrome 标签组、手动工作集和网页项目的来源仍分别标注。
+
+- 如果网页有回应但尚无输入区，点「打开原页」让它完成加载。切到未确认的标签时，扩展会尝试再检查一次。
+- 如果没有回应，常见原因是扩展更新前打开的旧页面没有接入新脚本。点「打开原页」只切回原标签。确认网站已保存对话和草稿后，才考虑在 Chrome 手动刷新。匿名内容可能丢失。对话、组或备注已变时请重新选择。
+- 复核不会强制唤醒休眠标签、重载网页、提交输入、读取聊天正文或处理验证。ChatGPT 访客卡不提供复核。新功能无需额外权限。
+
 **先看能切回哪里。** 扩展 1.10.0 把切回目标和项目来源分开显示。展开「查看项目并切回对话」，从「全部来源与归类」中按以下类型筛选。
 
 - 「回对话」表示检测到独立对话地址和可见的输入区。切回时再次核对标签和地址。页面仍可能要求登录，扩展无法确认历史消息是否完整。
-- 「回页面」只定位原标签。若页面还在加载、输入区未检出或旧标签没有运行新版内容脚本，先点「重新检查对话和项目」。检查不会刷新页面。
+- 「回页面」只定位原标签。若页面还在加载、输入区未检出或旧标签没有运行新版内容脚本，可点旁边的「复核」或用「重新检查对话和项目」批量检查。两者都不会刷新页面。
 - 「回访客标签」只适用于仍打开的 ChatGPT 访客对话，不尝试恢复已关闭的访客页面。请避免刷新匿名对话。
 - 「需登录或验证」表示发现登录或验证入口。明确的登录路径、验证路径以及在支持的已保存对话里检测到的登录表单或验证界面会排除在任务卡之外。网站改版可能影响判断。扩展不会填写表单、处理验证或读取输入值。首页等没有独立对话地址的页面仅显示站点状态。
 
@@ -516,13 +522,19 @@ supported destination. Don't include credentials in URLs. The default
 
 Each switch covers every account on that site in this Chrome profile. Keep personal and test accounts in separate Chrome profiles when you need different settings. These controls apply only to this extension. Manage any standalone userscript separately.
 
-Load [hooks/chrome](hooks/chrome) as an unpacked extension in Chrome. In Extension options, choose **Pair from local file** and select the running pet’s private pet-connection.json in its user data directory. Never upload or share this file. Alternatively, enter the port and local token shown in Desktop Pet settings under Advanced and enable the connection. Expand “View projects and return to a chat” to check the provider, project source and chat suffix. Select an entry to return to the original tab. The list closes when hidden. Renaming a group or changing a chat invalidates old buttons. “Open · no chat link” means there is no address for an individual chat. Use “Check chats and projects again” without reloading tabs. “Site check pending” means the page has not reported a scan yet. When a conversation opens, the extension checks the current chat and project in the original tab. Try unchecking and rechecking the site if it remains pending. Reloading can lose an anonymous chat. The extension never reloads the page. “No site project name found” means the scan found no explicit project name. Short codes are listed separately and do not count as names. A random local pairing ID lets Chrome replace old task cards after a browser restart or extension update. Disabling the connection clears it. By default the desktop shows saved chats only. A named Chrome tab group takes precedence over an explicit page project. A ChatGPT project URL can supply a short project code. Unidentified chats stay ungrouped. The popup reports matches per provider and the last switch result.
+Load [hooks/chrome](hooks/chrome) as an unpacked extension in Chrome. In Extension options, choose **Pair from local file** and select the running pet’s private pet-connection.json in its user data directory. Never upload or share this file. Alternatively, enter the port and local token shown in Desktop Pet settings under Advanced and enable the connection. Expand “View projects and return to a chat” to check the provider, project source and chat suffix. Select an entry to return to the original tab. The list closes when hidden. Renaming a group or changing a chat invalidates old buttons. “Open · no chat link” means there is no address for an individual chat. Use “Check chats and projects again” without reloading tabs. “Site check pending” means the page has not reported a scan yet. When a conversation opens, the extension checks the current chat and project in the original tab. Use **Recheck** next to a pending Page card for an individual result. Reloading can lose an anonymous chat. The extension never reloads the page. “No site project name found” means the scan found no explicit project name. Short codes are listed separately and do not count as names. A random local pairing ID lets Chrome replace old task cards after a browser restart or extension update. Disabling the connection clears it. By default the desktop shows saved chats only. A named Chrome tab group takes precedence over an explicit page project. A ChatGPT project URL can supply a short project code. Unidentified chats stay ungrouped. The popup reports matches per provider and the last switch result.
 
 When paired, Chrome sends the saved conversation URL without query or fragment, tab identifier, provider, project label and a random route revision to the local pet. No chat content or page titles are required. Incognito tabs are excluded. The token stays in extension-local storage. Disable and clear it in the popup. The app expires disconnected targets after 55 seconds. This optional connection works independently of process discovery.
 
 Use a provider chip, **Last switch** or **Labeled** to filter the open cards. Counts follow the search terms. Escape clears both the search and filter. These filters do not change site access or hide tasks in the desktop app.
 
 Search the open list by project, AI name, label or chat suffix. Combine words like “Gemini Map” to narrow the list. Press Enter when one conversation matches, or click a card when several do. Searches stay in the open panel and disappear when you close the list.
+
+**Recheck an older page (extension 1.11.0).** Expand **View projects and return to a chat**, filter for **Page**, then select **Recheck** beside a card. The extension asks only that tab’s top frame about a visible input, explicit project labels and access gates. No title preview is needed. Finding a chat input moves the card to **Chat** and out of the **Page** filter. Chrome groups, manual worksets and site project labels still have separate origins.
+
+- If the page responds without a visible input, choose **Open tab** to let it finish loading. Activating an unconfirmed page triggers a single additional check.
+- If there is no response, a tab opened before an extension update may lack the current content script. **Open tab** only switches back to the original tab. Consider a manual Chrome reload only after confirming that the site has saved the conversation and any drafts. Anonymous chats may be lost. Select the card again if the chat, group or label changed.
+- Recheck never wakes a discarded tab, reloads a page, submits input, reads messages or completes verification. ChatGPT guest cards skip this check. No additional permissions are needed.
 
 **Check the return target first.** Extension 1.10.0 separates the return target from the project source. Expand **View projects and return to a chat** and choose a target in **All sources and assignments**.
 

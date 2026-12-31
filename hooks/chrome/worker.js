@@ -205,7 +205,7 @@ class Bridge {
 
   // Only the worker may initiate this read. Do not use a rejected push's
   // project value or permit it to choose a tab, URL, scope or destination.
-  async readProject(id) {
+  async readProject(id, review = false) {
     const expected = this.sent.get(id) || this.checked.get(id);
     if (!expected || expected.guest || !this.allowed.has(expected.source)) return false;
     const marker = {};
@@ -222,6 +222,7 @@ class Bridge {
     try {
       const before = await chrome.tabs.get(id);
       if (!current() || before.id !== id || !same(expected,chat(before))) return false;
+      if (review && (before.status === 'loading' || before.discarded || before.pendingUrl)) return false;
       const reply = await Promise.race([
         chrome.tabs.sendMessage(id,{type:'pet-project-rescan'},{frameId:0}), expired
       ]);
@@ -229,6 +230,7 @@ class Bridge {
           reply.tag !== await PetChats.scopeTag(expected.scope)) return false;
       const after = await chrome.tabs.get(id);
       if (!current() || after.id !== id || !same(expected,chat(after))) return false;
+      if (review && (after.status === 'loading' || after.discarded || after.pendingUrl)) return false;
       return this.recordProject(id,expected,reply.project,reply.access);
     } catch { return false; }
     finally {
@@ -641,6 +643,34 @@ class Bridge {
       (position === undefined || (fresh.windowId === target.windowId && fresh.index + 1 === position));
   }
 
+  // A focused check is read-only. The popup receives a verdict, never a
+  // URL or project label. Even a successful read cannot authorize a focus.
+  async reviewCard({ticket, editId = '', position}) {
+    if (typeof ticket !== 'string') return false;
+    for (const [tab,row] of this.sent) {
+      if (row.ticket !== ticket) continue;
+      if (row.guest || row.target !== 'page') return false;
+      const current = () => bridge === this && this.allowed.has(row.source) &&
+        this.sent.get(tab)?.ticket === ticket && (this.notes[tab]?.editId || '') === editId;
+      if (!await this.verifyCard(tab,row,current,position) || !current()) return false;
+      const before = await chrome.tabs.get(tab);
+      if (!current() || !same(row,chat(before)) || before.groupId !== row.groupId) return false;
+      if (before.pendingUrl || before.status === 'loading') return 'loading';
+      if (before.discarded) return 'sleeping';
+      const answered = await this.readProject(tab,true);
+      const check = this.checked.get(tab);
+      if (answered && same(row,check) && check.access === 'blocked') return 'blocked';
+      if (!current()) return false;
+      const after = await chrome.tabs.get(tab);
+      if (!current() || !same(row,chat(after)) || after.groupId !== row.groupId ||
+          after.pendingUrl || after.status === 'loading' || after.discarded ||
+          (position !== undefined && (after.windowId !== before.windowId || after.index + 1 !== position))) return false;
+      if (!answered) return 'silent';
+      return same(row,check) ? check.access : false;
+    }
+    return false;
+  }
+
   async returnToCard(ticket, editId = '', position, backId) {
     if (typeof ticket !== 'string' || (backId !== undefined && !this.canGoBack(ticket,backId))) return false;
     for (const [tab,row] of this.sent) {
@@ -757,11 +787,12 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
 });
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
-  if (['pet-chat-list','pet-chat-preview','pet-chat-focus','pet-chat-note','pet-chat-task','pet-group-workset','pet-group-follow'].includes(message?.type)) {
+  if (['pet-chat-list','pet-chat-preview','pet-chat-review','pet-chat-focus','pet-chat-note','pet-chat-task','pet-group-workset','pet-group-follow'].includes(message?.type)) {
     configured.then(() => {
       if (!bridge || sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('options.html') ||
           sender.tab?.incognito || (sender.frameId != null && sender.frameId !== 0)) return false;
       if (message.type === 'pet-chat-preview') return bridge.previewCards();
+      if (message.type === 'pet-chat-review') return bridge.reviewCard(message);
       if (message.type === 'pet-chat-note' || message.type === 'pet-chat-task')
         return bridge.setNote(message,message.type === 'pet-chat-task');
       if (message.type === 'pet-group-workset') return bridge.fileGroup(message);
@@ -828,6 +859,17 @@ function removed(id) {
     bridge.refresh();
   }
 }
+// A background tab may not render its input until it becomes visible.
+// Retry just this page on activation. No polling, injection or navigation.
+chrome.tabs.onActivated?.addListener(({tabId}) => {
+  const owner = bridge, row = owner?.sent.get(tabId);
+  if (!row || row.guest || row.target !== 'page') return;
+  setTimeout(() => {
+    if (bridge === owner && owner.sent.get(tabId)?.ticket === row.ticket &&
+        owner.sent.get(tabId)?.target === 'page' && !owner.reads.has(tabId))
+      void owner.readProject(tabId,true);
+  },200);
+});
 chrome.tabs.onCreated.addListener(tab => { if (!tab.incognito && bridge?.allows(tab.url)) bridge.refresh(); });
 chrome.tabs.onRemoved.addListener(removed);
 chrome.tabs.onReplaced.addListener((_newId, oldId) => { removed(oldId); bridge?.refresh(); });

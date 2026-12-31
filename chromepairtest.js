@@ -31,7 +31,7 @@ async function test(language) {
   let note = '', workset = '', extra = [], returns = [], filed = [];
   let step = '', done = false, marks = [];
   let following = '', toggles = [];
-  let previews = 0, blockPreview, hide, lastClick;
+  let previews = 0, blockPreview, hide, lastClick, reviewResult, checked;
   const chrome = { runtime:{async sendMessage(m){
     if (m.type==='pet-chat-preview') {
       previews++;
@@ -67,6 +67,7 @@ async function test(language) {
       done = m.done;
       return true;
     }
+    if (m.type==='pet-chat-review') { checked=structuredClone(m); return reviewResult; }
     if (m.type==='pet-chat-focus') { lastClick=structuredClone(m); returns.push(m.ticket); return true; }
     assert.equal(m.type,'pet-check-sites'); return true;
   }}, i18n:{getUILanguage:() => language}, storage:{
@@ -502,6 +503,23 @@ async function test(language) {
     assert.equal(visible()[0].children[0].children[2].textContent,title);
   }
   press('Escape');
+  const reviewButton = row=>row.children.find(b=>b.className==='review');
+  assert.equal(reviewButton(visible()[2]),undefined);
+  assert.equal(reviewButton(visible()[3]),undefined);
+  const checkOne=reviewButton(visible()[1]);
+  const prior=returns.length;
+  for(const [verdict,text] of [['loading',ui('加载','loading')],['sleeping',ui('休眠','asleep')],['ready',ui('输入区','input')],['silent',ui('匿名','Anonymous')]]){
+    reviewResult=verdict;
+    await checkOne.onclick();
+    assert.ok(get('reviewHint').textContent.includes(text));
+    assert.equal(checked.ticket,'noName');
+    assert.ok(!JSON.stringify(checked).includes('北街'));
+  }
+  assert.equal(returns.length,prior);
+  assert.equal(checkOne.textContent,ui('打开原页','Open tab'));
+  await checkOne.onclick();
+  assert.equal(returns.pop(),'noName');
+  console.log('PASS read-only recheck, old pages, no automatic switch and separate original-tab action',language);
   console.log('PASS return type by workset, access gates, page-only targets and guest tab',language);
   assert.equal(sourceCount('group'),'4');
   assert.equal(sourceCount('manual'),'2');

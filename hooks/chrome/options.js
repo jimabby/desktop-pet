@@ -8,7 +8,7 @@ if (!zh) {
     heading: 'Return to an AI chat',
     sitesLabel: 'Sites to include',
     chatsLabel: 'View projects and return to a chat',
-    returnHint: 'Chat means a chat link and input were found. Page only brings back the tab. Select a workset, then an AI to switch across sites.',
+    returnHint: 'Chat means a chat link and input were found. Use Recheck on a Page card without reloading. Select a workset, then an AI to switch across sites.',
     gates: 'Sign-in and verification pages are excluded. Complete the check on the site yourself. The extension never signs in or reloads the page.',
     peekLabel: 'Show local tab titles this time',
     peekHint: 'Cleared when hidden or closed. Excludes guest titles. Never saved or shared with the pet.',
@@ -53,6 +53,15 @@ if (!zh) groupFilters.setAttribute('aria-label','Filter by Chrome tab group');
 const peek = el('peekTitles');
 peek.checked = false;
 let listRequest = 0;
+const reviewHint = el('reviewHint');
+const verdicts = {
+  ready:label('已检测到对话输入区。项目来源仍单独显示。','Chat input found. Project source is shown separately.'),
+  page:label('网页有回应，尚未检测到对话输入区。打开原页，等它加载后再试。','Page responded but no chat input was found. Open the tab and let it finish loading.'),
+  silent:label('未收到网页回应。扩展更新前打开的标签可能尚未接入。点「打开原页」，仅在确认对话已保存后手动刷新。匿名对话或草稿可能丢失。','No response. Older tabs may not be connected after an update. Choose Open tab. Reload manually only if the chat is saved. Anonymous chats or drafts could be lost.'),
+  blocked:label('需在网站登录或验证，已移除这张卡片。','The site requires sign-in or verification. Card removed.'),
+  loading:label('原页还在加载，请稍后复核。','The tab is still loading. Check again shortly.'),
+  sleeping:label('Chrome 已休眠此标签。唤醒可能重载网页，复核不会主动唤醒。','Chrome discarded this tab. Waking it may reload the page. Recheck leaves it asleep.')
+};
 const editor = el('noteEditor'), note = el('note'), workset = el('workset');
 const nextStep = el('nextStep'), taskFilters = el('taskFilters');
 if (!zh) taskFilters.setAttribute('aria-label','Filter by next step status');
@@ -496,6 +505,7 @@ async function renderChats() {
   result.textContent = '';
   if (!enabled || chats.hidden || !chats.open || document.hidden) {
     peek.checked = false;
+    reviewHint.textContent = '';
     selectedGroup = '';
     scope = '';
     sourceScope = taskScope = folder = enterTarget = '';
@@ -626,6 +636,46 @@ async function renderChats() {
           hint.textContent = label('任务未更新，请重新确认对话。','Step not updated. Check the chat again.');
       };
       controls.push(mark);
+    }
+    if (target === 'page') {
+      const review = document.createElement('button');
+      review.type = 'button';
+      review.className = 'review';
+      if (row.step) item.className = 'reviewTask';
+      const title = names[row.source] + ' #' + row.suffix;
+      const nameButton = text => {
+        review.textContent = text;
+        review.setAttribute('aria-label',text + ' ' + title);
+      };
+      const checkText = label('复核','Recheck');
+      nameButton(checkText);
+      let openOriginal = false;
+      review.onclick = async () => {
+        if (request !== listRequest || review.disabled || item.hidden || !chats.open || chats.hidden ||
+            document.hidden || !el(row.source).checked) return;
+        if (!editor.hidden) {
+          hint.textContent = label('请先保存或取消修改。','Save or cancel your edits first.');
+          return;
+        }
+        // This is a separate, deliberate click, using the same exact-tab
+        // safeguards as a normal return. A scan never selects a tab.
+        if (openOriginal) return jump(false);
+        review.disabled = true;
+        nameButton(label('复核中','Checking'));
+        reviewHint.textContent = '';
+        let verdict;
+        try {
+          verdict = await chrome.runtime.sendMessage({type:'pet-chat-review',ticket:row.ticket,editId:row.editId,
+            ...(preview && {position:preview.position})});
+        } catch {}
+        if (request !== listRequest || item.hidden || !chats.open || chats.hidden || document.hidden || !el(row.source).checked) return;
+        reviewHint.textContent = title + ' · ' + (verdicts[verdict] ||
+          label('原标签或项目已变化，请重新选择。','Tab or project changed. Select it again.'));
+        openOriginal = verdict === 'silent' || verdict === 'page';
+        nameButton(openOriginal ? label('打开原页','Open tab') : checkText);
+        review.disabled = false;
+      };
+      controls.push(review);
     }
     item.append(...controls);
     list.append(item);

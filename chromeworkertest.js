@@ -51,7 +51,7 @@ async function run() {
     },
     runtime:{ id:'test', getURL:path=>'chrome-extension://test/'+path, onStartup:event(), onInstalled:event(), onMessage:event() },
     tabs:{
-      onUpdated:event(), onCreated:event(), onRemoved:event(), onAttached:event(), onReplaced:event(),
+      onActivated:event(), onUpdated:event(), onCreated:event(), onRemoved:event(), onAttached:event(), onReplaced:event(),
       async query() { return structuredClone(tabs); },
       async sendMessage(id,message,options) {
         pageMessages.push([id,message.type]);
@@ -259,10 +259,50 @@ async function run() {
     chrome.tabs.onCreated.emit(control);
     await until(()=>state.status?.count===7,'Pending tab found');
     assert.equal((await popup(cards)).at(-1).target,'page');
+    const review = (row,fields={},sender={}) => popup({type:'pet-chat-review',ticket:row.ticket,editId:row.editId,...fields},sender);
+    const oldPage = (await popup(cards)).at(-1);
+    const asks=()=>pageMessages.filter(([id,type])=>id===control.id&&type==='pet-project-rescan').length;
+    const countBefore=asks();
+    for (const sender of [{id:'other'},{frameId:1},{tab:{incognito:true}},{url:control.url}])
+      assert.equal(await review(oldPage,{},sender),false);
+    assert.equal(await review(oldPage,{editId:'obsolete'}),false);
+    assert.equal(await review(oldPage,{position:1}),false);
+    control.status='loading';
+    assert.equal(await review(oldPage),'loading');
+    control.status='complete';
+    control.discarded=true;
+    assert.equal(await review(oldPage),'sleeping');
+    control.discarded=false;
+    assert.equal(asks(),countBefore);
+    receivers.set(control.id,async()=>{throw new Error('No receiver');});
+    assert.equal(await review(oldPage),'silent');
+    assert.equal(asks(),countBefore+1);
+    assert.deepEqual(calls,[]);
+    let access='page';
+    receivers.set(control.id,async (message,options)=>{
+      assert.deepEqual({...message},{type:'pet-project-rescan'});
+      assert.deepEqual({...options},{frameId:0});
+      return {link:control.url,project:'',tag:'',access};
+    });
+    assert.equal(await review(oldPage),'page');
+    await until(()=>state.status?.sources.at(-1)?.[2]==='none','Focused site check under Chrome group');
+    access='ready';
+    chrome.tabs.onActivated.emit({tabId:control.id});
+    await until(()=>state.status?.targets.at(-1)[1]==='ready','Tab activation restored the composer');
+    assert.equal(await review(oldPage),false);
+    assert.equal(await report('page',''),true);
+    await until(()=>state.status?.targets.at(-1)[1]==='page','Preparing single-page check');
+    assert.equal(await review(oldPage),'ready');
+    console.log('PASS targeted old page review, unavailable receiver, suspension, trusted popup and activation recovery');
     assert.equal(await report('ready',''),true);
     await until(()=>state.status?.targets.at(-1)[1]==='ready','Composer confirmed');
     const beforeGate = (await popup(cards)).at(-1);
     assert.equal(beforeGate.target,'ready');
+    assert.equal(await report('page',''),true);
+    await until(()=>state.status?.targets.at(-1)[1]==='page','Pending before challenge');
+    access='blocked';
+    assert.equal(await review(beforeGate),'blocked');
+    receivers.delete(control.id);
     assert.equal(await report('blocked','Login label'),true);
     assert.equal(await pick(beforeGate),false,'Access gate revokes the old ticket immediately');
     await until(()=>state.status?.count===6 && state.status.blocked.includes('gemini'),'Gate overrides named Chrome group');
@@ -338,6 +378,7 @@ async function run() {
     assert.equal(guestRow.type,'guest');
     assert.equal(guestRow.target,'guest');
     assert.equal(guestRow.pageType,undefined);
+    assert.equal(await review(guestRow),false,'Never review a guest page');
     const withVisitor = await popup(preview);
     assert.ok(!withVisitor.at(-1).preview && !JSON.stringify(withVisitor).includes('PRIVATE-GUEST'));
     assert.equal(guestRow.project,'');
