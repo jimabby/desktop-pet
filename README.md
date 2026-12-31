@@ -467,6 +467,10 @@ supported destination. Don't include credentials in URLs. The default
 
 桌宠识别 ChatGPT、Claude、Grok、Gemini、DeepSeek 的已保存对话。把不同网站的几个标签放进同一个命名标签组，就能按组名筛选。没有组名时，只尝试识别页面明确标出的项目或 ChatGPT 项目路径的短编号。无法识别时显示「仅对话」。短编号只帮助区分会话。点「回原标签」，扩展会检查标签页和对话地址是否仍然匹配。失效时请刷新任务列表。扩展面板显示各站的识别数和最近一次切回结果。
 
+**在两段对话间来回切换。** 扩展 1.7.0 中，先用扩展或桌宠成功切回两条不同的对话。展开「查看项目并切回对话」，点「← 上一条对话」就能回到前一条，再点一次可切回来。比如在 Gemini 和 ChatGPT 访客对话间交替查看结果。重复切回同一条或切换失败都不会挤掉另一条。普通浏览操作不会计入。仅在扩展后台运行时的内存里保留两个临时标识。切换对话、关闭标签或后台重启后，失效的快捷按钮会消失。
+
+**只看一个 Chrome 标签组。** 有两条及以上可定位的已保存对话时，点「只看标签组」查看这组对话，仍可按 AI、标题预览或备注筛选。同名标签组分别显示。访客卡只能手动归类，选择标签组不会把访客卡加入其中。选择工作集会退出标签组筛选。再点一次组名或按 Esc 恢复全部对话。筛选之外的上一条对话也会暂时隐藏。
+
 **区分同名对话。** 扩展 1.6.0 默认隐藏标签标题。展开「查看项目并切回对话」，勾选「仅本次显示本机标签标题」。同一 AI 有多条同名对话时，按当前窗口和标签顺序编号。可搜标题里的词、备注或「同名2」。只剩一条时按回车，或点对应卡片。标签位置发生变化时，重新检查后再选。切回始终核对原标签和对话地址。
 
 标题可能含有私密内容，请在合适的环境中开启。仅在当前列表临时显示可用的已保存对话标题，最多 84 个字符，不读取对话正文。跳过访客对话、无痕窗口、正在加载的页面和部分可能含网址或凭据的标题。取消勾选、收起列表或切到其他标签后，标题和搜索词会清除。扩展不会保存标题、写入日志、将其发给桌宠、网页或其他服务，也不会用标题认定项目。
@@ -502,6 +506,10 @@ When paired, Chrome sends the saved conversation URL without query or fragment, 
 Use a provider chip, **Last switch** or **Labeled** to filter the open cards. Counts follow the search terms. Escape clears both the search and filter. These filters do not change site access or hide tasks in the desktop app.
 
 Search the open list by project, AI name, label or chat suffix. Combine words like “Gemini Map” to narrow the list. Press Enter when one conversation matches, or click a card when several do. Searches stay in the open panel and disappear when you close the list.
+
+**Switch between two chats.** In extension 1.7.0, first return to two different chats using the extension or desktop panel. Expand **View projects and return to a chat** and choose **← Previous chat**. Use it again to switch back. For example, compare a Gemini chat with a ChatGPT guest chat. Repeating a return or failing to switch does not replace the alternate. Ordinary browsing does not count. Two temporary identifiers live only in the background worker’s memory. Closing a target, navigating to a different chat or restarting the worker clears the shortcut.
+
+**Filter by one Chrome tab group.** Choose **Group only** for any named group with at least two eligible saved chats. Narrow the results by provider, title preview or label. Identically named groups remain distinct. Guest cards stay out of group filters and can join a workset manually. Choosing a workset ends group filtering. Select the group again or press Escape to show all chats. The previous-chat shortcut hides when its target is outside the filter.
 
 **Tell identical chat titles apart.** In extension 1.6.0, titles are hidden by default. Expand **View projects and return to a chat** and enable **Show local tab titles this time**. Chats with the same title on one provider are numbered in window and tab order. Search by a title word, a label or `same2`. Click a card, or press Enter for a single match. Check again if tabs have moved. Returning still verifies the original tab and chat address.
 

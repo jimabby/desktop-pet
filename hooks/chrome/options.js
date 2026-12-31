@@ -45,6 +45,8 @@ function focused(target) {
 // Only show project labels after the user opens the disclosure. Discard
 // replies if the page is hidden, a site is paused, or a later scan wins.
 const chats = el('chats'), list = el('chatList'), hint = el('chatHint');
+const previousChat = el('previousChat'), groupFilters = el('groupFilters');
+if (!zh) groupFilters.setAttribute('aria-label','Filter by Chrome tab group');
 const peek = el('peekTitles');
 peek.checked = false;
 let listRequest = 0;
@@ -174,7 +176,7 @@ peek.onchange = () => {
   return renderChats();
 };
 const fold = text => text.normalize('NFKC').toLowerCase();
-let entries = [], single = null, scope = '', chips = [];
+let entries = [], single = null, scope = '', chips = [], groupButtons = [], selectedGroup = '';
 // A workset is an exact local selection, independent of the project's
 // evidence and provider. An expired selection must never switch to another chat.
 let folder = '', enterTarget = '';
@@ -220,12 +222,52 @@ function showWorksets(request) {
 }
 worksets.onchange = () => {
   if (!chats.open || chats.hidden || worksets.hidden) return;
+  selectedGroup = '';
   folder = worksets.value;
   closeEditor();
   hint.textContent = '';
   filterChats();
   query.focus();
 };
+// Group markers come only from validated Chrome groups. A matching label
+// alone never includes another group, page project, workset or guest.
+function showGroups(request) {
+  const sets = new Map(), names = new Map();
+  for (const entry of entries) if (entry.group) {
+    if (!sets.has(entry.group)) sets.set(entry.group,[]);
+    sets.get(entry.group).push(entry);
+  }
+  for (const rows of sets.values()) {
+    const name = rows[0].project;
+    names.set(name,(names.get(name) || 0) + 1);
+  }
+  const add = (key,title,expired = false) => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.textContent = title;
+    chip.setAttribute('aria-controls','chatList');
+    chip.onclick = () => {
+      if (request !== listRequest || !chats.open || chats.hidden || groupFilters.hidden) return;
+      selectedGroup = selectedGroup === key ? '' : key;
+      scope = folder = query.value = worksets.value = '';
+      closeEditor();
+      hint.textContent = '';
+      filterChats();
+      query.focus();
+    };
+    groupFilters.append(chip);
+    groupButtons.push({key,chip,expired});
+  };
+  if (selectedGroup && !sets.has(selectedGroup))
+    add(selectedGroup,label('标签组已变化 · 显示全部','Group changed · Show all'),true);
+  for (const [key,rows] of sets) {
+    if (rows.length < 2 && selectedGroup !== key) continue;
+    const {project,suffix} = rows[0];
+    const disambiguate = names.get(project) > 1 ? ' · #' + suffix : '';
+    add(key,label('只看标签组 · ','Group only · ') + project + disambiguate + ' · ' + rows.length);
+  }
+  groupFilters.hidden = !groupButtons.length;
+}
 function resetScope() {
   scope = '';
   chips = [];
@@ -276,12 +318,19 @@ function filterChats(explicit = true) {
   const found = [];
   for (const entry of entries) {
     const {item,fields} = entry;
-    const match = (!folder || (folder === unassigned ? !entry.workset : entry.workset === folder)) &&
+    const match = (!selectedGroup || entry.group === selectedGroup) &&
+      (!folder || (folder === unassigned ? !entry.workset : entry.workset === folder)) &&
       terms.every(t => fields.some(f => f.includes(t)));
     if (match) found.push(entry);
     item.hidden = !match || !inScope(entry,scope);
     if (!item.hidden && ++count === 1) single = entry;
   }
+  previousChat.hidden = !entries.some(e => e.previous && !e.item.hidden);
+  for (const {key,chip,expired} of groupButtons) {
+    chip.hidden = expired && selectedGroup !== key;
+    chip.setAttribute('aria-pressed',String(selectedGroup === key));
+  }
+  groupFilters.hidden = !groupButtons.some(({chip}) => !chip.hidden);
   for (const {key,chip,title} of chips) {
     const total = found.filter(entry => inScope(entry,key)).length;
     chip.textContent = title + ' ' + total;
@@ -310,8 +359,9 @@ query.oninput = () => {
 };
 query.onkeydown = event => {
   if (event.isComposing || event.keyCode === 229 || event.repeat) return;
-  if (event.key === 'Escape' && (query.value || scope || folder)) {
+  if (event.key === 'Escape' && (query.value || scope || folder || selectedGroup)) {
     event.preventDefault();
+    selectedGroup = '';
     scope = '';
     folder = '';
     worksets.value = '';
@@ -328,6 +378,13 @@ async function renderChats() {
   list.replaceChildren();
   hint.textContent = '';
   entries = [];
+  previousChat.hidden = true;
+  previousChat.disabled = false;
+  previousChat.textContent = '';
+  previousChat.onclick = null;
+  groupButtons = [];
+  groupFilters.hidden = true;
+  groupFilters.replaceChildren();
   resume.hidden = true;
   resume.textContent = '';
   resume.onclick = null;
@@ -341,6 +398,7 @@ async function renderChats() {
   result.textContent = '';
   if (!enabled || chats.hidden || !chats.open || document.hidden) {
     peek.checked = false;
+    selectedGroup = '';
     scope = '';
     folder = enterTarget = '';
     finder.hidden = true;
@@ -354,6 +412,7 @@ async function renderChats() {
   try { cards = await chrome.runtime.sendMessage({type:show ? 'pet-chat-preview' : 'pet-chat-list'}); } catch {}
   if (request !== listRequest || !chats.open || chats.hidden || document.hidden || show !== peek.checked) return;
   if (!Array.isArray(cards) || !cards.length) {
+    selectedGroup = '';
     scope = '';
     folder = enterTarget = '';
     finder.hidden = true;
@@ -400,16 +459,33 @@ async function renderChats() {
       row.workset ? (row.following ? label('手动归类 · ','Manual workset · ') : label('工作集 · ','Workset · ')) + row.workset :
       row.following ? label('已单独排除','Excluded from group rule') : '';
     button.append(project,detail,action,...(caption.textContent ? [caption] : []),...(manual.textContent ? [manual] : []));
-    button.onclick = async () => {
+    const jump = async back => {
       if (request !== listRequest || item.hidden || !chats.open || button.disabled || !el(row.source).checked) return;
+      if (back && (previousChat.hidden || previousChat.disabled || !row.backId)) return;
       button.disabled = true;
+      if (back) previousChat.disabled = true;
       let ok = false;
       try { ok = await chrome.runtime.sendMessage({type:'pet-chat-focus',ticket:row.ticket,editId:row.editId,
+        ...(back && {backId:row.backId}),
         ...(preview && {position:preview.position})}); } catch {}
       if (request !== listRequest) return;
+      if (back && !ok) {
+        await renderChats();
+        if (request + 1 === listRequest)
+          hint.textContent = label('上一条对话已变化，请重新选择。','Previous chat changed. Choose a chat again.');
+        return;
+      }
+      if (back) previousChat.disabled = false;
       if (!ok) hint.textContent = label('对话或项目已变化，请重新检查。','Chat or project changed. Check again.');
       else { button.disabled = false; hint.textContent = label('已切回原标签。','Returned to original tab.'); }
     };
+    button.onclick = () => jump(false);
+    if (row.backId) {
+      const context = row.type === 'guest' ? label('访客','Guest') : row.project;
+      previousChat.textContent = [label('← 上一条对话','← Previous chat'),names[row.source],row.note || context,
+        position,'#' + row.suffix].filter(Boolean).join(' · ');
+      previousChat.onclick = () => jump(true);
+    }
     const edit = document.createElement('button');
     edit.type = 'button';
     edit.textContent = row.note || row.workset ? label('修改','Edit') : label('归类','Organize');
@@ -421,6 +497,7 @@ async function renderChats() {
     item.append(button,edit);
     list.append(item);
     entries.push({item,button,source:row.source,duplicate,recent:!!row.recent,hasNote:!!row.note,workset:row.workset || '',
+      previous:!!row.backId,group:row.type === 'group' ? row.groupKey : '',project:row.project,suffix:row.suffix,
       target:row.ticket + '/' + (row.editId || ''),
       fields:[row.project, row.workset, names[row.source], row.note, '#' + row.suffix,caption.textContent,position,
         duplicate && 'same' + rank,duplicate && '同名' + rank].filter(Boolean).map(fold)});
@@ -428,6 +505,7 @@ async function renderChats() {
   finder.hidden = !entries.length;
   if (finder.hidden) query.value = '';
   showWorksets(request);
+  showGroups(request);
   showFilters(request);
   filterChats(false);
 }
@@ -528,7 +606,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
   if (area === 'session' && changes.lastFocus) focused(changes.lastFocus.newValue);
   if (area === 'session' && changes.status) status(changes.status.newValue);
-  else if (area === 'session' && (changes.notes || changes.follows) && chats.open && editor.hidden) void renderChats();
+  else if (area === 'session' && (changes.notes || changes.follows || changes.lastFocus?.newValue?.ok) &&
+      chats.open && editor.hidden) void renderChats();
 });
 document.querySelector('form').onsubmit = async event => {
   event.preventDefault();

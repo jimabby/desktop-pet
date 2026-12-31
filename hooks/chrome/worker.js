@@ -179,7 +179,9 @@ class Bridge {
     else delete this.follows[id];
     for (const row of this.sent.values()) if (row.type === 'group' && row.groupId === id) {
       const ticket = crypto.randomUUID();
+      if (row.ticket === this.lastTicket || row.ticket === this.previousTicket) this.backId = crypto.randomUUID();
       if (this.lastTicket === row.ticket) this.lastTicket = ticket;
+      if (this.previousTicket === row.ticket) this.previousTicket = ticket;
       row.ticket = ticket;
     }
     this.listVersion = crypto.randomUUID();
@@ -418,6 +420,21 @@ class Bridge {
     }
   }
 
+  // Only remember two successful, distinct returns while the worker lives.
+  // This is not a history of browsing or tab activation. A stale back button
+  // cannot act on a newer pair, even if its destination is still available.
+  rememberReturn(ticket) {
+    if (this.lastTicket === ticket) return;
+    this.previousTicket = this.lastTicket;
+    this.lastTicket = ticket;
+    this.backId = crypto.randomUUID();
+  }
+
+  canGoBack(ticket,id) {
+    return !!id && id === this.backId && ticket === this.previousTicket &&
+      [...this.sent.values()].some(row => row.ticket === this.lastTicket);
+  }
+
   // Opt-in popup view. Never send URLs, raw tab IDs or page text. Group
   // titles and random tickets live in this worker, not in the status report.
   cards() {
@@ -431,6 +448,7 @@ class Bridge {
       const rule = type === 'group' && this.follows[groupId];
       const automatic = !!rule && !note?.workset && note?.excluded !== rule.id;
       return {
+        ...(this.canGoBack(ticket,this.backId) && { backId:this.backId }),
         ...(type === 'group' && { groupKey:groups.get(groupId) }),
         ...(rule && { following:rule.folder,automatic }),
         source, suffix:type === 'guest' ? binding.slice(0,6) : link.slice(-6), ticket, type, project:type === 'pending' ? '' : project,
@@ -583,11 +601,11 @@ class Bridge {
       (position === undefined || (fresh.windowId === target.windowId && fresh.index + 1 === position));
   }
 
-  async returnToCard(ticket, editId = '', position) {
-    if (typeof ticket !== 'string') return false;
+  async returnToCard(ticket, editId = '', position, backId) {
+    if (typeof ticket !== 'string' || (backId !== undefined && !this.canGoBack(ticket,backId))) return false;
     for (const [tab,row] of this.sent) {
       if (row.ticket !== ticket) continue;
-      const ok = await this.focus({tab, link:row.link, binding:row.binding, ticket, editId, position});
+      const ok = await this.focus({tab, link:row.link, binding:row.binding, ticket, editId, position, backId});
       if (bridge === this && this.allowed.has(row.source)) {
         await session.set({lastFocus:{source:row.source,ok,at:Date.now()}});
         if (!ok) this.refresh(0);
@@ -602,6 +620,7 @@ class Bridge {
     const original = this.sent.get(tab);
     const guest = !command.ticket && command.guest === true;
     const current = () => bridge === this && this.sent.get(tab)?.binding === binding &&
+      (command.backId === undefined || this.canGoBack(command.ticket,command.backId)) &&
       (!guest || (this.guestCards && this.guestAccepted)) &&
       (!command.ticket || (this.sent.get(tab)?.ticket === command.ticket &&
         (this.notes[tab]?.editId || '') === command.editId));
@@ -617,7 +636,7 @@ class Bridge {
       const confirmed = await chrome.tabs.get(tab);
       const ok = current() && confirmed.active && confirmed.groupId === original.groupId && confirmed.windowId === active.windowId &&
         same(original,chat(confirmed)) && same(original,this.sent.get(tab));
-      if (ok) this.lastTicket = original.ticket;
+      if (ok) this.rememberReturn(original.ticket);
       return ok;
     } catch { return false; }
   }
@@ -707,7 +726,8 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       if (message.type === 'pet-group-workset') return bridge.fileGroup(message);
       if (message.type === 'pet-group-follow')
         return typeof message.follow === 'boolean' && bridge.fileGroup(message,message.follow ? 'follow' : 'stop');
-      return message.type === 'pet-chat-list' ? bridge.cards() : bridge.returnToCard(message.ticket,message.editId,message.position);
+      return message.type === 'pet-chat-list' ? bridge.cards() :
+        bridge.returnToCard(message.ticket,message.editId,message.position,message.backId);
     }).then(reply, () => reply(false));
     return true;
   }

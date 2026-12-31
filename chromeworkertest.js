@@ -300,6 +300,27 @@ async function run() {
     assert.deepEqual(calls.splice(0), [['tab',43],['window',49]]);
     assert.deepEqual(bridge.list().map(e=>e.link),links);
     assert.ok(!JSON.stringify([prefs,state,bridge.list(),guestCard]).includes(tempLink));
+    const previous = async () => (await popup(cards)).find(r=>r.backId);
+    const back = (row,sender={}) => popup({type:'pet-chat-focus',ticket:row.ticket,editId:row.editId,backId:row.backId},sender);
+    assert.equal(await pick(previews[3]),true);
+    assert.deepEqual(calls.splice(0),[['tab',13],['window',23]]);
+    const returnGuest = await previous();
+    assert.equal(returnGuest.ticket,guestCard.ticket);
+    assert.equal(await back(returnGuest,{url:tabs[3].url}),false);
+    assert.equal(await back({...returnGuest,ticket:previews[2].ticket}),false);
+    assert.equal(await back(returnGuest),true);
+    assert.deepEqual(calls.splice(0),[['tab',43],['window',49]]);
+    assert.equal(await back(returnGuest),false,'Reject stale history button');
+    const returnGemini = await previous();
+    assert.equal(returnGemini.ticket,previews[3].ticket);
+    assert.equal(await pick(guestCard),true);
+    assert.deepEqual(calls.splice(0),[['tab',43],['window',49]]);
+    assert.equal((await previous()).backId,returnGemini.backId,'Same chat must not displace the alternate');
+    assert.equal(await back(returnGemini),true);
+    assert.deepEqual(calls.splice(0),[['tab',13],['window',23]]);
+    assert.equal(await back(returnGuest),false,'Round trip must not revive a button');
+    assert.ok(!JSON.stringify([state,prefs,bridge.list()]).includes(returnGemini.backId));
+    assert.ok(!JSON.stringify([state,prefs,bridge.list()]).includes(returnGuest.backId));
     const offer = value => {
       prefs.guestCards = value;
       chrome.storage.onChanged.emit({guestCards:{newValue:value}},'local');
@@ -316,6 +337,7 @@ async function run() {
     assert.ok(!JSON.stringify(bridge.list()).includes('客人工作集'));
     assert.equal(await jump(desktopGuest),true);
     assert.deepEqual(calls.splice(0),[['tab',43],['window',49]]);
+    assert.equal((await previous()).ticket,previews[3].ticket,'A desktop return also updates the pair');
     offer(false);
     await until(()=>!guestTab() && state.status?.count===7,'Revocation removes only the guest desktop card');
     assert.equal(await jump(desktopGuest),false);
@@ -338,6 +360,10 @@ async function run() {
     assert.equal(await pick(guestCard),false);
     assert.deepEqual(calls,[]);
     await until(()=>state.status?.count===7 && !state.notes?.[43],'Guest navigation clears manual workset');
+    assert.equal(await previous(),undefined,'Changed chat clears previous target');
+    assert.equal(await back(returnGemini),false);
+    assert.deepEqual(calls,[]);
+    console.log('PASS previous chat round trip, exact desktop and guest tabs, stale pair and private memory');
     assert.equal(await jump(restored),false);
     assert.ok(!JSON.stringify(state).includes('客人工作集'));
     closeTab(temp);

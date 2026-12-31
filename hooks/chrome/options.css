@@ -26,6 +26,10 @@ small:not([hidden]) { display:block }
 
 #chats { background:#fff; border-radius:12px; border:1px solid #c6dfd1; margin-top:10px }
 #chats summary { cursor:pointer; font-weight:600; padding:9px 12px }
+#previousChat { margin:0 12px 7px; width:calc(100% - 24px); padding:7px 10px; overflow-wrap:anywhere; text-align:left; font-size:13px }
+#groupFilters:not([hidden]) { display:flex; flex-wrap:wrap; gap:4px; margin:0 12px 7px; max-height:88px; overflow:auto }
+#groupFilters button { background:#e5f3ed; color:#175b47; font-size:12px; padding:5px 8px; overflow-wrap:anywhere }
+#groupFilters button[aria-pressed="true"] { color:white; background:#175b47 }
 #previewChoice { display:flex; align-items:center; gap:7px; margin:0 12px; cursor:pointer }
 #peekTitles { margin:0; width:16px; height:16px; accent-color:#175b47 }
 #peekHint { margin:3px 12px 8px }
