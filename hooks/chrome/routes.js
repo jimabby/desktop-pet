@@ -47,8 +47,7 @@
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(scope));
       return Array.from(new Uint8Array(digest)).join('-');
     }
-    // Guest chats are valid only for the extension's original-tab action.
-    // Keep route() restricted to chats the app can accept, even in a mixed batch.
+    // Keep route() for saved links. The optional guest card has no URL.
     const guestPath = new RegExp('^/uc/' + uuid + '/?$');
     function tabRoute(raw) {
       const saved = route(raw);
@@ -61,6 +60,8 @@
     function chat(tab) {
       if (!tab || tab.incognito || !Number.isInteger(tab.id) || tab.id < 0) return null;
       const current = tabRoute(tab.url);
+      // Activating a discarded guest would reload it and may lose the chat.
+      if (current?.guest && tab.discarded) return null;
       return tab.pendingUrl && !same(current, tabRoute(tab.pendingUrl)) ? null : current;
     }
     function projectName(raw, token) {

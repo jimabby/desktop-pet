@@ -257,7 +257,7 @@ async function run() {
     const guestRow = (await popup(cards)).at(-1);
     assert.equal(guestRow.type,'guest');
     assert.equal(guestRow.project,'');
-    assert.equal(guestRow.suffix,tempId.slice(-6));
+    assert.match(guestRow.suffix,/^[0-9a-f]{6}$/);
     assert.equal(await name(guestRow,'',{},'客人工作集'),true);
     const guestCard = (await popup(cards)).at(-1);
     assert.equal(guestCard.workset,'客人工作集');
@@ -265,8 +265,37 @@ async function run() {
     assert.deepEqual(calls.splice(0), [['tab',43],['window',49]]);
     assert.deepEqual(bridge.list().map(e=>e.link),links);
     assert.ok(!JSON.stringify([prefs,state,bridge.list(),guestCard]).includes(tempLink));
+    const offer = value => {
+      prefs.guestCards = value;
+      chrome.storage.onChanged.emit({guestCards:{newValue:value}},'local');
+    };
+    const guestTab = () => bridge.list().find(e=>e.projectSource==='guest');
+    offer(true);
+    await until(()=>state.status?.guestAccepted && guestTab(),'Desktop receives linkless guest');
+    const desktopGuest = guestTab();
+    assert.equal(desktopGuest.hint,'#'+(await popup(cards)).at(-1).suffix);
+    assert.equal(desktopGuest.link,undefined);
+    assert.equal(desktopGuest.project,'');
+    assert.equal(desktopGuest.source,'chatgpt');
+    assert.ok(!JSON.stringify([prefs,state,bridge.list()]).includes(tempId));
+    assert.ok(!JSON.stringify(bridge.list()).includes('客人工作集'));
+    assert.equal(await jump(desktopGuest),true);
+    assert.deepEqual(calls.splice(0),[['tab',43],['window',49]]);
+    offer(false);
+    await until(()=>!guestTab() && state.status?.count===7,'Revocation removes only the guest desktop card');
+    assert.equal(await jump(desktopGuest),false);
+    assert.equal((await popup(cards)).at(-1).workset,'客人工作集');
+    offer(true);
+    await until(()=>state.status?.guestAccepted && guestTab(),'Guest opts back in');
+    const restored = guestTab();
+    assert.notEqual(guestTab().key,desktopGuest.key);
+    assert.equal(await jump(desktopGuest),false);
+    temp.discarded = true;
+    assert.equal(await jump(restored),false);
+    delete temp.discarded;
     const changedGuest = 'https://chatgpt.com/uc/' + randomUUID();
     temp.pendingUrl = changedGuest;
+    assert.equal(await jump(restored),false);
     assert.equal(await pick(guestCard),false);
     delete temp.pendingUrl;
     temp.url = changedGuest;
@@ -274,12 +303,14 @@ async function run() {
     assert.equal(await pick(guestCard),false);
     assert.deepEqual(calls,[]);
     await until(()=>state.status?.count===7 && !state.notes?.[43],'Guest navigation clears manual workset');
+    assert.equal(await jump(restored),false);
     assert.ok(!JSON.stringify(state).includes('客人工作集'));
     closeTab(temp);
     await until(()=>state.status?.count===6,'Guest closes independently');
     assert.equal(await pick(guestCard),false);
     assert.deepEqual(bridge.list().map(e=>e.link),links);
-    console.log('PASS ChatGPT /uc/ guest, extension only, exact tab, stale navigation, mixed batch and invalid pages');
+    offer(false);
+    console.log('PASS ChatGPT /uc/ guest, default private, opt-in desktop return, revocation, discard, stale navigation and mixed batch');
     assert.equal(await popup({type:'pet-chat-focus',link:tabs[0].url,tab:10}),false);
     for (const [i,card] of previews.entries()) {
       assert.equal(card.suffix,links[i].slice(-6));
@@ -468,6 +499,40 @@ async function run() {
     assert.equal(state.notes,undefined);
     assert.deepEqual(bridge.list(),[]);
     assert.equal(await jump(current),false);
+
+    // A desktop predating the guest capability acknowledges only saved tabs.
+    // In a guest-only browser, don't report a pairing or keep a waiter alive.
+    let packet;
+    env.fetch = (url,options) => {
+      assert.match(url,/\/sync$/);
+      packet = JSON.parse(options.body);
+      return Promise.resolve(new Response('{"ok":true}'));
+    };
+    const unsigned = [51,52].map(id => ({id,windowId:id+1,groupId:-1,
+      title:'Private guest title',url:'https://chatgpt.com/uc/'+randomUUID()}));
+    tabs.push(...unsigned);
+    offer(true);
+    await until(()=>state.status?.count===2 && packet,'Previous app responds');
+    assert.equal(state.status.guestAccepted,false);
+    assert.ok(!waiting());
+    assert.deepEqual(packet.tabs,[]);
+    assert.deepEqual(packet.guestTabs.map(t=>t.tab),[51,52]);
+    for (const t of packet.guestTabs) assert.deepEqual(Object.keys(t).sort(),['binding','tab']);
+    assert.ok(!JSON.stringify(packet).includes('Private guest title'));
+    assert.equal(await pick((await popup(cards))[0]),true);
+    assert.deepEqual(calls.splice(0),[['tab',51],['window',52]]);
+    env.fetch = fetch;
+    assert.equal(await popup({type:'pet-check-sites'}),true);
+    await until(()=>state.status?.guestAccepted && bridge.list().length===2 && waiting(),'Guest-only pairing');
+    const second = bridge.list()[1];
+    assert.equal(await jump(second),true);
+    assert.deepEqual(calls.splice(0),[['tab',52],['window',53]]);
+    for (const tab of unsigned) closeTab(tab);
+    await until(()=>state.status?.count===0 && !waiting(),'Last guest closes');
+    assert.equal(await jump(second),false);
+    offer(false);
+    console.log('PASS older app fallback, guest-only pairing, anonymous payload, exact second tab and last guest cleanup');
+
     tabs.push(replacement);
     chrome.tabs.onCreated.emit(replacement);
     await until(() => state.status?.count === 1 && waiting(), 'Reopened chat restarts polling');
@@ -482,7 +547,8 @@ async function run() {
     env = startWorker();
     await until(() => state.status?.count === 1 && waiting(), 'Extension reloaded');
     assert.equal(state.client,client);
-    assert.deepEqual(Object.keys(prefs).sort(),['enabled','pairingId','port','token']);
+    assert.deepEqual(Object.keys(prefs).sort(),['enabled','guestCards','pairingId','port','token']);
+    assert.equal(prefs.guestCards,false);
     assert.equal(bridge.list().length,1);
     assert.equal(await jump(reopened),false);
     const afterReload = bridge.list()[0];

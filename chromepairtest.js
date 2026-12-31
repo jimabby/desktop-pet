@@ -82,6 +82,14 @@ async function test(language) {
   assert.ok(get('checkResult').textContent.includes(ui('不会刷新','will not reload')));
   changed({status:{newValue:{count:1,named:0,sources:[['chatgpt','guest']]}}},'session');
   assert.equal(get('chatgptState').textContent,ui('访客 · 仅限扩展 1','guest · extension only 1'));
+  assert.equal(get('guestCards').checked,false);
+  get('guestCards').checked=true;
+  await get('guestCards').onchange();
+  assert.equal(prefs.guestCards,true);
+  changed({status:{newValue:{count:1,named:0,guestAccepted:true,sources:[['chatgpt','guest']]}}},'session');
+  assert.equal(get('chatgptState').textContent,ui('访客 · 已连桌宠 1','guest · paired 1'));
+  changed({status:{newValue:{count:1,named:0,sources:[['chatgpt','guest']]}}},'session');
+  assert.equal(get('chatgptState').textContent,ui('访客 · 仅限扩展 1','guest · extension only 1'));
   update('pending');
   assert.equal(get('landing').hidden,true);
   assert.equal(get('pending').hidden,false);
@@ -211,6 +219,15 @@ async function test(language) {
   extra[1].workset='南墙';
   extra[2].workset='南墙灯市';
   await get('chats').ontoggle();
+  const resume = get('resumeWorkset');
+  assert.equal(resume.hidden,false);
+  assert.match(resume.textContent,/南墙.*Gemini.*Claude/);
+  const resumeOld = resume.onclick;
+  find('南墙灯市');
+  resume.onclick();
+  assert.equal(visible().length,2);
+  assert.equal(worksets.value,'南墙');
+  assert.equal(returns.length,3);
   select('南墙');
   assert.equal(visible().length,2);
   assert.equal(chip('claude').textContent,'Claude 1');
@@ -226,6 +243,9 @@ async function test(language) {
   const savedExtra = extra;
   extra = [];
   await get('chats').ontoggle();
+  assert.equal(resume.hidden,true);
+  assert.equal(resume.textContent,'');
+  resumeOld();
   assert.equal(visible().length,1);
   press();
   assert.equal(returns.length,3);
@@ -306,6 +326,7 @@ async function test(language) {
   get('token').value = 'another-test-value';
   await form.onsubmit({ preventDefault() {} });
   assert.deepEqual(prefs,{port:7337,token:'another-test-value',enabled:true,
+    guestCards:false,
     ...Object.fromEntries(providers.map(site => ['allow.' + site,false]))});
   assert.ok(providers.every(site => !get(site).checked));
   await pause('gemini',false);

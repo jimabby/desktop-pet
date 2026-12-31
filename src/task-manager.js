@@ -78,6 +78,10 @@ function createTaskManager({ browserBridge, store, sessions, openConfirms, ackno
   function view(row) {
     // Window handles, editor paths and chat URLs stay in the main process.
     const { link, app, pid, ...rest } = row;
+    // Guest rows can be focused only through the paired extension. Do not
+    // translate them into an openable target, even for the full inbox.
+    if (row.browser && row.projectSource === 'guest')
+      return { ...rest, canJump:true, jumpLabel:ui('Return to tab','回原标签') };
     if (row.browser) return { ...rest, ...describe(row), jumpLabel:ui('Return to tab','回原标签') };
     if (rest.projectSource === 'none' && link && rest.session?.startsWith('web:')) rest.project = '';
     return { ...rest, ...describe(row) };

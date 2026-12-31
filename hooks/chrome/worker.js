@@ -38,7 +38,7 @@ async function request(connection, path, body, controller = new AbortController(
       signal: controller.signal
     });
     if (!response.ok) throw new Error('Desktop Pet unavailable');
-    if (!body) return await response.json();
+    if (!body || path === 'sync') return await response.json();
   } finally { clearTimeout(timeout); }
 }
 
@@ -63,6 +63,8 @@ class Bridge {
     this.checked = new Map();
     this.revision = 0;
     this.allowed = new Set(sites.filter(site => prefs['allow.' + site] !== false));
+    this.guestCards = prefs.guestCards === true;
+    this.guestAccepted = false;
     this.applySelection();
   }
 
@@ -88,6 +90,12 @@ class Bridge {
     // Invalidate any pending label reads, even on a quick off/on cycle.
     this.allowed = new Set(this.allowed);
     this.reads.clear();
+    if (changes.guestCards) {
+      this.guestCards = changes.guestCards.newValue === true;
+      this.guestAccepted = false;
+      // A quick off/on cycle must not revive an earlier desktop button.
+      for (const row of this.sent.values()) if (row.guest) row.binding = crypto.randomUUID();
+    }
     for (const site of sites) {
       const change = changes['allow.' + site];
       if (!change) continue;
@@ -265,7 +273,7 @@ class Bridge {
       for (const [id, identity] of this.checked) {
         if (!same(found.get(id),identity)) this.checked.delete(id);
       }
-      const rows = [], scans = [];
+      const rows = [], guestTabs = [], scans = [];
       for (const tab of tabs) {
         const identity = found.get(tab.id);
         if (!identity) continue;
@@ -280,8 +288,10 @@ class Bridge {
         identity.project = project;
         identity.ticket = previous?.binding === identity.binding && previous.groupId === tab.groupId &&
           previous.project === project ? previous.ticket : crypto.randomUUID();
-        // Keep anonymous routes out of the local HTTP bridge and project counts.
+        // A guest URL never leaves this worker. Older apps ignore the
+        // optional array and can still process the saved tabs as usual.
         identity.type = identity.guest ? 'guest' : group ? 'group' : project ? 'auto' : 'none';
+        if (identity.guest && this.guestCards) guestTabs.push({ tab:tab.id, binding:identity.binding });
         if (!identity.guest) rows.push({ tab:tab.id, binding:identity.binding, source:identity.source, link:identity.link, project,
           projectSource:identity.type });
       }
@@ -294,7 +304,7 @@ class Bridge {
       }
       if (bridge !== this || revision !== this.revision) return;
       this.removeNotes(stale);
-      if (!rows.length && this.waiting) {
+      if (!rows.length && !guestTabs.length && this.waiting) {
         // This cancellation is intentional. Do not re-arm the heartbeat
         // while the empty snapshot is being acknowledged.
         const old = this.waiting;
@@ -302,16 +312,20 @@ class Bridge {
         old.abort();
       }
       // Verify the credentials once even when no matching chats are open.
-      if (rows.length || this.hadTabs || !this.probed) {
-        await request(this, 'sync', { tabs: rows }, controller);
+      let accepted = false;
+      if (rows.length || guestTabs.length || this.hadTabs || !this.probed) {
+        const reply = await request(this, 'sync', { tabs: rows, ...(guestTabs.length && {guestTabs}) }, controller);
+        accepted = !!guestTabs.length && reply?.guestTabs === true;
         this.probed = true;
       }
       if (bridge !== this) return;
-      if (this.hadTabs !== !!rows.length) {
-        this.hadTabs = !!rows.length;
+      const hasTabs = !!rows.length || accepted;
+      if (this.hadTabs !== hasTabs) {
+        this.hadTabs = hasTabs;
         await session.set({ hadTabs: this.hadTabs });
       }
       if (revision !== this.revision || bridge !== this) return;
+      this.guestAccepted = accepted;
       if (found.size !== this.sent.size || [...found].some(([id,row]) => this.sent.get(id)?.ticket !== row.ticket))
         this.listVersion = crypto.randomUUID();
       this.sent = found;
@@ -331,8 +345,8 @@ class Bridge {
       });
       const named = sources.filter(([,type]) => type === 'group' || type === 'auto').length;
       const openSites = [...new Set([...landing.values()].map(item => item.source))];
-      this.status({ count: found.size, named, sources, openSites, listVersion:this.listVersion });
-      if (rows.length && !this.waiting) void this.wait();
+      this.status({ count: found.size, named, sources, openSites, listVersion:this.listVersion, guestAccepted:accepted });
+      if (hasTabs && !this.waiting) void this.wait();
     } catch {
       this.status({ error: true });
       this.refresh(10000);
@@ -345,8 +359,8 @@ class Bridge {
   // Opt-in popup view. Never send URLs, raw tab IDs or page text. Group
   // titles and random tickets live in this worker, not in the status report.
   cards() {
-    return [...this.sent].map(([id,{source, link, ticket, project, type}]) => ({
-      source, suffix:link.slice(-6), ticket, type, project:type === 'pending' ? '' : project,
+    return [...this.sent].map(([id,{source, link, ticket, project, type, binding}]) => ({
+      source, suffix:type === 'guest' ? binding.slice(0,6) : link.slice(-6), ticket, type, project:type === 'pending' ? '' : project,
       note:this.notes[id]?.label || '', workset:this.notes[id]?.workset || '',
       editId:this.notes[id]?.editId || '', recent:this.lastTicket === ticket
     }));
@@ -411,10 +425,13 @@ class Bridge {
   async focus(command) {
     const { tab, link, binding } = command;
     const original = this.sent.get(tab);
+    const guest = !command.ticket && command.guest === true;
     const current = () => bridge === this && this.sent.get(tab)?.binding === binding &&
+      (!guest || (this.guestCards && this.guestAccepted)) &&
       (!command.ticket || (this.sent.get(tab)?.ticket === command.ticket &&
         (this.notes[tab]?.editId || '') === command.editId));
-    if (!original || original.link !== link || !current()) return false;
+    if (!original || !current()) return false;
+    if (guest ? !original.guest || link !== undefined : original.link !== link || (original.guest && !command.ticket)) return false;
     try {
       if (command.ticket) {
         if (!await this.verifyCard(tab,original,current) || !current()) return false;
@@ -445,7 +462,7 @@ class Bridge {
         const ok = await this.focus(command);
         if (bridge !== this) return;
         await request(this, 'ack', { id: command.id, ok }, controller);
-        const source = route(command.link)?.source;
+        const source = command.guest === true ? 'chatgpt' : route(command.link)?.source;
         if (bridge === this && this.allowed.has(source)) await session.set({ lastFocus:{ source,ok,at:Date.now() } });
         delay = 120;
       } else {
@@ -468,7 +485,7 @@ async function configure() {
   bridge = null;
   previous?.stop();
   await session.remove(['status','lastFocus']);
-  const prefs = await local.get(['enabled', 'port', 'token', 'pairingId', ...siteKeys]);
+  const prefs = await local.get(['enabled', 'port', 'token', 'pairingId', 'guestCards', ...siteKeys]);
   const { enabled, port, token, pairingId } = prefs;
   const valid = enabled === true && Number.isInteger(port) && port > 0 && port <= 65535 &&
     typeof token === 'string' && /^[!-~]{1,512}$/.test(token);
@@ -504,7 +521,7 @@ function reload() {
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
   if (['enabled','port','token'].some(key => key in changes)) reload();
-  else if (siteKeys.some(key => key in changes)) {
+  else if ('guestCards' in changes || siteKeys.some(key => key in changes)) {
     if (bridge) bridge.changeSites(changes);
     else reload();
   }
@@ -560,7 +577,7 @@ chrome.tabs.onUpdated.addListener((id, change, tab) => {
   if (old && !same(old, identity)) {
     bridge.forget(id);
     bridge.refresh();
-  } else if ('url' in change || 'groupId' in change || change.status === 'complete') {
+  } else if ('url' in change || 'groupId' in change || 'discarded' in change || change.status === 'complete') {
     if (identity && ('url' in change || change.status === 'complete')) void bridge.readProject(id);
     bridge.refresh();
   }

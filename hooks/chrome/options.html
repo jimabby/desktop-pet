@@ -17,6 +17,7 @@
       <div id="finder" hidden>
         <label for="findChat" id="findLabel">搜索项目、工作集、AI 或备注</label>
         <input id="findChat" type="search" maxlength="120" autocomplete="off" spellcheck="false" aria-controls="chatList" aria-describedby="matchCount">
+        <button type="button" id="resumeWorkset" aria-controls="chatList" hidden></button>
         <select id="worksetFilter" aria-label="按工作集筛选" aria-controls="chatList" hidden></select>
         <div id="chatFilters" role="group" aria-label="筛选对话" hidden></div>
         <small id="matchCount" role="status"></small>
@@ -41,6 +42,8 @@
       <label><input type="checkbox" id="grok" aria-label="Grok" aria-describedby="grokState" checked> Grok <span id="grokState"></span></label>
       <label><input type="checkbox" id="gemini" aria-label="Gemini" aria-describedby="geminiState" checked> Gemini <span id="geminiState"></span></label>
       <label><input type="checkbox" id="deepseek" aria-label="DeepSeek" aria-describedby="deepseekState" checked> DeepSeek <span id="deepseekState"></span></label>
+      <label id="guestChoice"><input type="checkbox" id="guestCards" aria-describedby="guestHint"><b id="guestLabel">在桌宠显示 ChatGPT 访客卡</b></label>
+      <small id="guestHint">仅向本机发送标签页编号和随机标识，供切回已打开的访客对话。默认关闭。</small>
       <small id="sitesHint">取消勾选即可停止该站点的项目识别，移除对应任务卡。保留原标签页。</small>
       <small id="sitesError" role="alert"></small>
     </fieldset>
@@ -65,7 +68,7 @@
         <button id="disconnect" type="button" hidden>关闭并清除令牌</button>
       </div>
     </form>
-    <small id="privacy">ChatGPT 访客对话仅在扩展中显示。启用后，扩展将已保存对话的规范地址、标签页编号、随机标识、AI 名称和项目名发给本机桌宠。忽略无痕窗口、网页标题和对话正文。令牌只保存在此浏览器的本地扩展存储中。</small>
+    <small id="privacy">访客地址仅留在扩展中。启用后，扩展将已保存对话的规范地址、标签页编号、随机标识、AI 名称和项目名发给本机桌宠。忽略无痕窗口、网页标题和对话正文。令牌只保存在此浏览器的本地扩展存储中。</small>
   </main>
   <script src="options.js"></script>
 </body>

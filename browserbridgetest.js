@@ -65,6 +65,7 @@ async function run() {
       tabs[0].link.replace('chatgpt.com', 'chatgpt.com.invalid'),
       'https://chatgpt.com/c/not-a-chat',
       'https://chatgpt.com/settings',
+      'https://chatgpt.com/uc/' + randomUUID(),
       tabs[0].link + '?secret=not-reported',
       tabs[0].link + '#fragment',
       tabs[1].link // wrong provider for this tab
@@ -90,6 +91,11 @@ async function run() {
         assert(id);
         assert.equal(target, tab.tab);
         assert.equal(link, tab.link);
+        if (!tab.link) {
+          const payload = JSON.parse(response.text);
+          assert.equal(payload.guest,true);
+          assert.equal(payload.binding,tab.binding);
+        }
         // A different extension instance must not settle our request.
         assert.equal((await request('ack', { client: other, id, ok: !ok })).status, 409);
         assert.equal((await request('ack', { client, id, ok })).status, 200);
@@ -126,10 +132,24 @@ async function run() {
       await click(tab, () => tasks.jump(row.key, row.jumpId));
     }
     const old = find(tabs[0]);
+    const guest = {tab:119,binding:randomUUID()};
+    const submitGuests = guestTabs => request('sync',{client,tabs,guestTabs});
+    for (const invalid of [null,{},[guest,guest],[{...guest,tab:tabs[0].tab}], Array(129).fill(guest),
+         [{tab:119}], [{...guest,binding:'bogus'}], [{...guest,link:old.link}], [{...guest,project:'guess'}]])
+      assert.equal((await submitGuests(invalid)).status,400);
+    assert.equal(JSON.parse((await submitGuests([guest])).text).guestTabs,true);
+    const guestRow = snapshot().find(r => r.projectSource === 'guest');
+    assert.equal(guestRow.hint,'#'+guest.binding.slice(0,6));
+    assert.ok(guestRow.canJump && !JSON.stringify(guestRow).includes(guest.binding));
+    await click(guest, () => tasks.jump(guestRow.key,guestRow.jumpId));
     store.set('presentation', true);
     assert.deepEqual(snapshot(), []);
+    await assert.rejects(tasks.jump(guestRow.key,guestRow.jumpId));
     await assert.rejects(tasks.jump(old.key, old.jumpId));
     store.set('presentation', false);
+    await sync(tabs);
+    await assert.rejects(tasks.jump(guestRow.key,guestRow.jumpId));
+    console.log('PASS private guest cards, opt-out, presentation and original-tab commands');
 
     // A userscript may have a better label, but no native tab identifier.
     // Merge only if the URL identifies one window. Never guess across copies.

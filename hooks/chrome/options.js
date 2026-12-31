@@ -22,7 +22,9 @@ if (!zh) {
     path: 'Select Desktop Pet’s pet-connection.json on this device. No upload or clipboard needed.',
     portLabel: 'Local port', tokenLabel: 'Local token',
     connect: 'Save and enable', disconnect: 'Disable and clear token',
-    privacy: 'ChatGPT guest chats stay in this extension. When enabled, this extension sends the canonical saved chat link, tab ID, random revision, AI name and project to the local app. It ignores incognito tabs, page titles and messages. The token stays in local extension storage on this browser.'
+    guestLabel: 'Show ChatGPT guest cards in Desktop Pet',
+    guestHint: 'Send only the tab number and a random ID to the local app to return to open guest chats. Off by default.',
+    privacy: 'Guest links stay in this extension. When enabled, this extension sends the canonical saved chat link, tab ID, random revision, AI name and project to the local app. It ignores incognito tabs, page titles and messages. The token stays in local extension storage on this browser.'
   };
   for (const [id,text] of Object.entries(english)) el(id).textContent = text;
 }
@@ -44,6 +46,7 @@ const chats = el('chats'), list = el('chatList'), hint = el('chatHint');
 let listRequest = 0;
 const editor = el('noteEditor'), note = el('note'), workset = el('workset');
 const worksets = el('worksetFilter'), suggestions = el('worksetNames');
+const resume = el('resumeWorkset');
 if (!zh) worksets.setAttribute('aria-label','Filter by workset');
 function closeEditor() {
   editor.hidden = true;
@@ -98,7 +101,7 @@ let entries = [], single = null, scope = '', chips = [];
 // evidence and provider. An expired selection must never switch to another chat.
 let folder = '', enterTarget = '';
 const unassigned = ':unassigned', vanished = ':vanished';
-function showWorksets() {
+function showWorksets(request) {
   const totals = new Map();
   for (const e of entries) if (e.workset) totals.set(e.workset,(totals.get(e.workset) || 0) + 1);
   if (folder && folder !== unassigned && !totals.has(folder)) folder = vanished;
@@ -121,6 +124,21 @@ function showWorksets() {
   if (folder === vanished) add(vanished,label('工作集已清除','Workset cleared') + ' · 0');
   worksets.hidden = false;
   worksets.value = folder;
+  // Continue from the last successful return, even if that return came
+  // from the desktop. Reveal the set without opening any of its tabs.
+  const recent = entries.find(e => e.recent)?.workset;
+  if (!recent) return;
+  const providers = [...new Set(entries.filter(e => e.workset === recent).map(e => names[e.source]))];
+  if (providers.length < 2) return;
+  resume.textContent = label('继续上个工作集 · ','Resume workset · ') + recent + ' › ' + providers.join(' / ');
+  resume.onclick = () => {
+    if (request !== listRequest || !chats.open || chats.hidden || resume.hidden) return;
+    scope = '';
+    query.value = '';
+    worksets.value = recent;
+    worksets.onchange();
+  };
+  resume.hidden = false;
 }
 worksets.onchange = () => {
   if (!chats.open || chats.hidden || worksets.hidden) return;
@@ -231,6 +249,9 @@ async function renderChats() {
   list.replaceChildren();
   hint.textContent = '';
   entries = [];
+  resume.hidden = true;
+  resume.textContent = '';
+  resume.onclick = null;
   worksets.hidden = true;
   worksets.replaceChildren();
   suggestions.replaceChildren();
@@ -257,7 +278,7 @@ async function renderChats() {
     hint.textContent = label('列表更新中，请重新检查。','Updating. Check again in a moment.');
     return;
   }
-  const origins = {guest:label('访客 · 仅限扩展','Guest · extension only'), group:label('标签组','Group'), auto:label('网页项目','Page'),
+  const origins = {guest:guestSynced ? label('访客 · 已连桌宠','Guest · paired') : label('访客 · 仅限扩展','Guest · extension only'), group:label('标签组','Group'), auto:label('网页项目','Page'),
     code:label('项目代号','Code'), pending:label('待确认','Pending'), none:label('仅对话','Chat only')};
   for (const row of cards) {
     if (!sites.includes(row.source) || !el(row.source).checked) continue;
@@ -299,14 +320,16 @@ async function renderChats() {
   }
   finder.hidden = !entries.length;
   if (finder.hidden) query.value = '';
-  showWorksets();
+  showWorksets(request);
   showFilters(request);
   filterChats(false);
 }
 chats.ontoggle = renderChats;
 document.addEventListener?.('visibilitychange', () => { if (document.hidden) { chats.open = false; void renderChats(); } });
-let enabled = false;
+let enabled = false, guestSynced = false;
+const guestCards = el('guestCards');
 function status(state) {
+  guestSynced = enabled && el('chatgpt').checked && guestCards.checked && !!state?.guestAccepted;
   const on = enabled && !state;
   let text = on ? label('正在连接…', 'Connecting…') : label('已关闭', 'Disabled');
   if (enabled && state) {
@@ -330,7 +353,7 @@ function status(state) {
       continue;
     }
     const types = state?.sources?.filter(row => row[0] === key).map(row => row[1]) || [];
-    const details = [['guest',label('访客 · 仅限扩展','guest · extension only')],['group',label('标签组','group')],['auto',label('网页项目','page')],['code',label('项目代号','project code')],
+    const details = [['guest',guestSynced ? label('访客 · 已连桌宠','guest · paired') : label('访客 · 仅限扩展','guest · extension only')],['group',label('标签组','group')],['auto',label('网页项目','page')],['code',label('项目代号','project code')],
       ['none',label('仅对话','chat only')],['pending',label('待确认','pending')]]
       .map(([type,title]) => [types.filter(t => t === type).length,title])
       .filter(([count]) => count).map(([count,title]) => title + ' ' + count);
@@ -356,16 +379,18 @@ el('check').onclick = async () => {
 };
 
 async function load(keepPort = false) {
-  const prefs = await chrome.storage.local.get(['port','enabled',...sites.map(site => 'allow.' + site)]);
+  const prefs = await chrome.storage.local.get(['port','enabled','guestCards',...sites.map(site => 'allow.' + site)]);
   if (!keepPort) el('port').value = prefs.port || 7337;
   enabled = !!prefs.enabled;
   for (const site of sites) el(site).checked = prefs['allow.' + site] !== false;
+  guestCards.checked = prefs.guestCards === true;
+  guestCards.disabled = !enabled || !el('chatgpt').checked;
   const session = await chrome.storage.session.get(['status','lastFocus']);
   status(session.status);
   focused(session.lastFocus);
   el('sites').disabled = false;
 }
-for (const site of sites) {
+for (const site of [...sites,'guestCards']) {
   const input = el(site);
   input.onchange = async () => {
     const include = input.checked;
@@ -374,7 +399,7 @@ for (const site of sites) {
     el('sitesError').textContent = '';
     try {
       // One key per site so concurrent popups cannot undo each other's choices.
-      await chrome.storage.local.set({ ['allow.' + site]: include });
+      await chrome.storage.local.set({ [site === 'guestCards' ? site : 'allow.' + site]: include });
     } catch {
       input.checked = !include;
       el('sitesError').textContent = label('站点设置未保存，请重试。','Could not save your selection. Please try again.');
@@ -386,7 +411,7 @@ for (const site of sites) {
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local') {
     if ('enabled' in changes || 'port' in changes) void load();
-    else if (sites.some(site => 'allow.' + site in changes)) void load(true);
+    else if ('guestCards' in changes || sites.some(site => 'allow.' + site in changes)) void load(true);
   }
   if (area === 'session' && changes.lastFocus) focused(changes.lastFocus.newValue);
   if (area === 'session' && changes.status) status(changes.status.newValue);
@@ -423,7 +448,7 @@ async function pair(port, token) {
   await load();
 }
 el('disconnect').onclick = async () => {
-  await chrome.storage.local.set({ enabled: false, token: '' });
+  await chrome.storage.local.set({ enabled: false, token: '', guestCards:false });
   el('token').value = '';
   el('error').textContent = '';
   await load();

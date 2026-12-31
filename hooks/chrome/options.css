@@ -28,6 +28,7 @@ small:not([hidden]) { display:block }
 #chats summary { cursor:pointer; font-weight:600; padding:9px 12px }
 #finder { padding:0 12px 4px }
 #worksetFilter { margin:6px 0 0; padding:6px 8px; background:#eef6f0; font-size:13px }
+#resumeWorkset { width:100%; margin-top:6px; padding:6px 8px; text-align:left; font-size:12px; overflow-wrap:anywhere }
 #chatList .workset { grid-column:1/-1; color:var(--accent); font-weight:600; overflow-wrap:anywhere }
 #findLabel { margin:0 0 4px }
 #matchCount:not(:empty) { margin-top:3px }
@@ -59,4 +60,6 @@ small:not([hidden]) { display:block }
 #sites input { width:16px; height:16px; margin:0; flex:none; accent-color:#175b47; cursor:pointer }
 #sites span { margin-left:auto; text-align:right; font-weight:400; color:#346554 }
 #sitesHint { margin-top:5px }
+#guestChoice { border-top:1px solid #d8efe1; padding-top:6px }
+#guestChoice b { font-weight:600 }
 #focus:not(:empty) { padding:6px; text-align:center; color:#165742 }

@@ -1,6 +1,7 @@
 'use strict';
 
-// An opt-in Chrome extension reports a small inventory of *saved* chats.
+// A paired extension can report saved chats, plus optional linkless guest
+// tabs. Guest tabs have no conversation ID or generic fallback URL.
 // A click only selects a tab which the same client has already reported.
 // No URL from a renderer, request parameter or chat message can select a tab.
 const { randomUUID } = require('node:crypto');
@@ -51,7 +52,8 @@ function createBrowserBridge({ changed = () => {}, clock = Date.now } = {}) {
     if (!waiter || !job || job.sent || waiter.destroyed || waiter.writableEnded) return;
     client.waiter = null;
     job.sent = true;
-    respond(waiter, 200, { id:job.id, tab:job.tab, link:job.row.link, binding:job.binding });
+    const target = job.row.projectSource === 'guest' ? { guest:true } : { link:job.row.link };
+    respond(waiter, 200, { id:job.id, tab:job.tab, binding:job.binding, ...target });
   }
   async function jump(key, expected) {
     expire();
@@ -65,9 +67,10 @@ function createBrowserBridge({ changed = () => {}, clock = Date.now } = {}) {
     }
     return false;
   }
-  function sync(id, tabs, token) {
+  function sync(id, tabs, token, guestTabs = []) {
     expire();
-    if (!Array.isArray(tabs) || tabs.length > 128 || (!clients.has(id) && clients.size >= 12)) return false;
+    if (!Array.isArray(tabs) || tabs.length > 128 || !Array.isArray(guestTabs) || guestTabs.length > 128 ||
+        (!clients.has(id) && clients.size >= 12)) return false;
     const c = clients.get(id) || { id, tabs:new Map() };
     const next = new Map();
     for (const t of tabs) {
@@ -87,6 +90,22 @@ function createBrowserBridge({ changed = () => {}, clock = Date.now } = {}) {
         const uid = ++serial;
         next.set(t.tab, {binding,row:{ key:'browser:' + uid, jumpId:'b' + uid, source:t.source,
           project:origin === 'none' ? '' : project, projectSource:origin, link:t.link,
+          session:'', status:'detected', detected:true, browser:true, updatedAt:clock() }});
+      }
+    }
+    // A guest entry has a separate, closed schema. It cannot introduce
+    // links, projects or named tasks and cannot replace another tab.
+    for (const t of guestTabs) {
+      if (!t || Object.keys(t).length !== 2 || !Number.isSafeInteger(t.tab) || t.tab < 0 ||
+          next.has(t.tab) || typeof t.binding !== 'string' || !uuid.test(t.binding)) return false;
+      const { tab, binding } = t;
+      const previous = c.tabs.get(tab);
+      if (previous?.binding === binding && previous.row.projectSource === 'guest') {
+        next.set(tab, previous);
+      } else {
+        const uid = ++serial;
+        next.set(tab, {binding,row:{ key:'browser:' + uid, jumpId:'b' + uid, source:'chatgpt',
+          project:'', projectSource:'guest', hint:'#' + binding.slice(0,6),
           session:'', status:'detected', detected:true, browser:true, updatedAt:clock() }});
       }
     }
@@ -140,7 +159,8 @@ function createBrowserBridge({ changed = () => {}, clock = Date.now } = {}) {
       if (!data || !uuid.test(data.client) || typeof data.client !== 'string' || token !== getToken())
         return respond(res,400);
       if (url.pathname === '/browser/sync') {
-        if (!sync(data.client,data.tabs,token)) return respond(res,400);
+        if (!sync(data.client,data.tabs,token,data.guestTabs)) return respond(res,400);
+        return respond(res,200,{ ok:true, guestTabs:true });
       } else if (url.pathname === '/browser/ack') {
         expire();
         const c = clients.get(data.client);
