@@ -16,7 +16,7 @@ if (!zh) {
     findLabel: 'Find a project, workset, AI, label or step',
     saveNote: 'Save', cancelNote: 'Cancel',
     sitesHint: 'Uncheck a site to stop project detection and remove its task cards. Your tabs stay open.',
-    pending: 'A page has not confirmed its project. Check again or name the Chrome tab group. Reloading may lose an anonymous chat.',
+    pending: 'Some pages have not confirmed a project yet. You can check again without reloading. A manual reload may lose an anonymous chat.',
     landing: 'Open means only the site was detected. Home and sign-in pages cannot verify projects or returns. Open a conversation with its own URL.',
     check: 'Check chats and projects again',
     intro: 'Desktop Pet uses the Chrome tab group name first, then a project label from the site. Choose Organize to create a workset across AIs or add a next step. Follow group includes new chats in that group. Worksets and steps stay in this extension.',
@@ -55,6 +55,8 @@ const editor = el('noteEditor'), note = el('note'), workset = el('workset');
 const nextStep = el('nextStep'), taskFilters = el('taskFilters');
 if (!zh) taskFilters.setAttribute('aria-label','Filter by next step status');
 const worksets = el('worksetFilter'), suggestions = el('worksetNames');
+const sourceFilter = el('sourceFilter'), sourceHint = el('sourceHint');
+if (!zh) sourceFilter.setAttribute('aria-label','Filter by project source or workset assignment');
 const resume = el('resumeWorkset');
 const batch = el('fileGroup'), fileAll = el('fileAll'), fileScope = el('fileScope');
 const followGroup = el('followGroup');
@@ -195,28 +197,67 @@ for (const [key,chip] of taskChips) chip.onclick = () => {
   filterChats();
   query.focus();
 };
-const unassigned = ':unassigned', vanished = ':vanished';
+// Website evidence and local organization are independent. A saved chat
+// can have a site label, a Chrome group and a manual workset at once.
+let sourceScope = '', sourceOptions = [], worksetOptions = [];
+const sourceLabels = {
+  '':label('全部来源与归类','All sources and assignments'),
+  auto:label('网页已识别项目名','Site project name detected'),
+  code:label('网页只有项目代号','Project code only'),
+  none:label('网页未检出项目名','No site project name found'),
+  pending:label('网页待确认','Site check pending'),
+  guest:label('访客对话','Guest chats'),
+  group:label('Chrome 标签组','Chrome tab group'),
+  manual:label('手动工作集','Manual workset'),
+  follow:label('跟随标签组','Following group'),
+  unassigned:label('未进工作集','No workset')
+};
+const sourceHelp = {
+  auto:label('只看网页明确标注项目名的对话。已分组的卡片仍优先显示 Chrome 组名。','Show only chats with a site project name. Grouped cards still show the Chrome group name.'),
+  code:label('代号只帮助区分项目，网页未提供可用的项目名。','A short code distinguishes projects when a site label is unavailable.'),
+  none:label('网页检查已完成，未找到明确的项目名。','The page was checked. No explicit project name was found.'),
+  pending:label('尚未收到网页确认，可点「重新检查对话和项目」。','Waiting for the page. Try Check chats and projects again.'),
+  guest:label('访客对话不检查网页项目名或标题，只能手动归类。','Guest chats skip site project and title checks. Assign them manually.'),
+  unassigned:label('这些对话还没有本机工作集，点「归类」或「修改」可添加。','These chats have no local workset. Use Organize or Edit to add one.')
+};
+function showSources() {
+  for (const [key,title] of Object.entries(sourceLabels)) {
+    if (key && key !== 'auto' && key !== sourceScope && !entries.some(e => e.origins.includes(key))) continue;
+    const option = document.createElement('option');
+    option.value = key;
+    sourceFilter.append(option);
+    sourceOptions.push({option,key,title});
+  }
+  sourceFilter.hidden = !entries.length;
+  sourceFilter.value = sourceScope;
+}
+sourceFilter.onchange = () => {
+  if (!chats.open || chats.hidden || sourceFilter.hidden) return;
+  sourceScope = sourceFilter.value;
+  closeEditor();
+  hint.textContent = '';
+  filterChats();
+  query.focus();
+};
+const vanished = ':vanished';
 function showWorksets(request) {
-  const totals = new Map();
-  for (const e of entries) if (e.workset) totals.set(e.workset,(totals.get(e.workset) || 0) + 1);
-  if (folder && folder !== unassigned && !totals.has(folder)) folder = vanished;
-  if (!totals.size && !folder) return;
-  const add = (value,text) => {
+  const folders = new Set(entries.map(e => e.workset).filter(Boolean));
+  if (folder && !folders.has(folder)) folder = vanished;
+  if (!folders.size && !folder) return;
+  const add = (value,title) => {
     const option = document.createElement('option');
     option.value = value;
-    option.textContent = text;
     worksets.append(option);
+    worksetOptions.push({option,value,title});
   };
-  add('',label('全部工作集','All worksets') + ' · ' + entries.length);
-  for (const [name,count] of totals) {
-    add(name, name + ' · ' + count);
+  add('',label('全部工作集','All worksets'));
+  for (const name of folders) {
+    add(name,name);
     const choice = document.createElement('option');
     choice.value = name;
     suggestions.append(choice);
   }
-  const remaining = entries.filter(e => !e.workset).length;
-  if (remaining || folder === unassigned) add(unassigned,label('未归类','Unassigned') + ' · ' + remaining);
-  if (folder === vanished) add(vanished,label('工作集已清除','Workset cleared') + ' · 0');
+  if (folder === vanished) add(vanished,label('工作集已清除','Workset cleared'));
   worksets.hidden = false;
   worksets.value = folder;
   // Continue from the last successful return, even if that return came
@@ -228,7 +269,7 @@ function showWorksets(request) {
   resume.textContent = label('继续上个工作集 · ','Resume workset · ') + recent + ' › ' + providers.join(' / ');
   resume.onclick = () => {
     if (request !== listRequest || !chats.open || chats.hidden || resume.hidden) return;
-    scope = taskScope = '';
+    scope = taskScope = selectedGroup = sourceScope = sourceFilter.value = '';
     query.value = '';
     worksets.value = recent;
     worksets.onchange();
@@ -237,7 +278,6 @@ function showWorksets(request) {
 }
 worksets.onchange = () => {
   if (!chats.open || chats.hidden || worksets.hidden) return;
-  selectedGroup = '';
   folder = worksets.value;
   closeEditor();
   hint.textContent = '';
@@ -264,7 +304,8 @@ function showGroups(request) {
     chip.onclick = () => {
       if (request !== listRequest || !chats.open || chats.hidden || groupFilters.hidden) return;
       selectedGroup = selectedGroup === key ? '' : key;
-      scope = taskScope = folder = query.value = worksets.value = '';
+      scope = folder = query.value = worksets.value = '';
+      if (!selectedGroup) taskScope = sourceScope = sourceFilter.value = '';
       closeEditor();
       hint.textContent = '';
       filterChats();
@@ -331,14 +372,24 @@ function filterChats(explicit = true) {
   let count = 0;
   single = null;
   const found = [];
+  const totals = new Map(), byFolder = new Map();
   const tasks = {pending:0,done:0};
   for (const entry of entries) {
     const {item,fields} = entry;
-    const match = (!selectedGroup || entry.group === selectedGroup) &&
-      (!folder || (folder === unassigned ? !entry.workset : entry.workset === folder)) &&
-      terms.every(t => fields.some(f => f.includes(t)));
+    const candidate = (!selectedGroup || entry.group === selectedGroup) && terms.every(t => fields.some(f => f.includes(t)));
+    const inFolder = !folder || entry.workset === folder;
+    const inSource = entry.origins.includes(sourceScope);
     const inTask = !taskScope || entry.task === taskScope;
-    const inView = match && inScope(entry,scope);
+    const provider = inScope(entry,scope);
+    if (candidate && inTask && provider) {
+      if (inFolder) for (const key of entry.origins) totals.set(key,(totals.get(key) || 0) + 1);
+      if (inSource) {
+        byFolder.set('',(byFolder.get('') || 0) + 1);
+        if (entry.workset) byFolder.set(entry.workset,(byFolder.get(entry.workset) || 0) + 1);
+      }
+    }
+    const match = candidate && inFolder && inSource;
+    const inView = match && provider;
     if (match && inTask) found.push(entry);
     if (inView && entry.task) tasks[entry.task]++;
     item.hidden = !inView || !inTask;
@@ -350,6 +401,13 @@ function filterChats(explicit = true) {
     chip.setAttribute('aria-pressed',String(selectedGroup === key));
   }
   groupFilters.hidden = !groupButtons.some(({chip}) => !chip.hidden);
+  for (const {option,key,title} of sourceOptions)
+    option.textContent = title + ' · ' + (totals.get(key) || 0);
+  for (const {option,value,title} of worksetOptions)
+    option.textContent = title + ' · ' + (byFolder.get(value) || 0);
+  sourceHint.hidden = !entries.length;
+  sourceHint.textContent = sourceHelp[sourceScope] ||
+    label('只有网页标注的项目名算自动识别。Chrome 组名和工作集是本机归类。','Only site project names count as automatic detection. Chrome groups and worksets are local assignments.');
   for (const {key,chip,title} of chips) {
     const total = found.filter(entry => inScope(entry,key)).length;
     chip.textContent = title + ' ' + total;
@@ -360,7 +418,7 @@ function filterChats(explicit = true) {
     chip.textContent = title + ' ' + tasks[key];
     chip.setAttribute('aria-pressed',String(taskScope === key));
   }
-  const filtered = terms.length || scope || folder || taskScope;
+  const filtered = terms.length || scope || folder || taskScope || sourceScope;
   if (count !== 1 || !filtered) single = null;
   // If another card becomes the sole match while the user is typing,
   // Enter must not jump to it without an explicit choice.
@@ -384,8 +442,9 @@ query.oninput = () => {
 };
 query.onkeydown = event => {
   if (event.isComposing || event.keyCode === 229 || event.repeat) return;
-  if (event.key === 'Escape' && (query.value || scope || folder || selectedGroup || taskScope)) {
+  if (event.key === 'Escape' && (query.value || scope || folder || selectedGroup || taskScope || sourceScope)) {
     event.preventDefault();
+    sourceScope = sourceFilter.value = '';
     taskScope = '';
     selectedGroup = '';
     scope = '';
@@ -416,6 +475,11 @@ async function renderChats() {
   resume.hidden = true;
   resume.textContent = '';
   resume.onclick = null;
+  sourceOptions = [];
+  worksetOptions = [];
+  sourceFilter.hidden = sourceHint.hidden = true;
+  sourceHint.textContent = '';
+  sourceFilter.replaceChildren();
   worksets.hidden = true;
   worksets.replaceChildren();
   suggestions.replaceChildren();
@@ -428,7 +492,7 @@ async function renderChats() {
     peek.checked = false;
     selectedGroup = '';
     scope = '';
-    taskScope = folder = enterTarget = '';
+    sourceScope = taskScope = folder = enterTarget = '';
     finder.hidden = true;
     query.value = '';
     return;
@@ -442,14 +506,15 @@ async function renderChats() {
   if (!Array.isArray(cards) || !cards.length) {
     selectedGroup = '';
     scope = '';
-    taskScope = folder = enterTarget = '';
+    sourceScope = taskScope = folder = enterTarget = '';
     finder.hidden = true;
     query.value = '';
     hint.textContent = label('列表更新中，请重新检查。','Updating. Check again in a moment.');
     return;
   }
-  const origins = {guest:guestSynced ? label('访客 · 已连桌宠','Guest · paired') : label('访客 · 仅限扩展','Guest · extension only'), group:label('标签组','Group'), auto:label('网页项目','Page'),
-    code:label('项目代号','Code'), pending:label('待确认','Pending'), none:label('仅对话','Chat only')};
+  const origins = {guest:guestSynced ? label('访客 · 已连桌宠','Guest · paired') : label('访客 · 仅限扩展','Guest · extension only'),
+    auto:label('网页项目名','Site project name'),code:label('仅项目代号','Project code only'),
+    pending:label('网页待确认','Site check pending'),none:label('网页未检出项目名','No site project name found')};
   const totals = new Map(), order = new Map();
   const previewOf = row => show && row.type !== 'guest' ? row.preview : null;
   const titleKey = row => row.source + '/' + fold(previewOf(row)?.caption || '');
@@ -476,7 +541,11 @@ async function renderChats() {
       'W' + preview.window + ' Tab' + preview.position) : '';
     caption.className = duplicate ? 'preview duplicate' : 'preview';
     caption.textContent = ordinal + (preview?.caption || '');
-    detail.textContent = (row.project ? names[row.source] + ' · ' : '') + origins[row.type] + ' · #' + row.suffix +
+    const grouped = row.type === 'group';
+    const pageType = grouped ? row.pageType || 'pending' : row.type;
+    const evidence = grouped ? sourceLabels.group + ' · ' + (pageType === 'auto' ?
+      label('网页也有项目名','Site name also detected') : origins[pageType]) : origins[pageType];
+    detail.textContent = (row.project ? names[row.source] + ' · ' : '') + evidence + ' · #' + row.suffix +
       (position ? ' · ' + position : '') +
       (row.recent ? label(' · 上次切回',' · Last switch') : '');
     const action = document.createElement('span');
@@ -484,7 +553,7 @@ async function renderChats() {
     const manual = document.createElement('b');
     manual.className = 'workset';
     manual.textContent = row.automatic ? label('跟随标签组 · ','Following group · ') + row.workset :
-      row.workset ? (row.following ? label('手动归类 · ','Manual workset · ') : label('工作集 · ','Workset · ')) + row.workset :
+      row.workset ? sourceLabels.manual + ' · ' + row.workset :
       row.following ? label('已单独排除','Excluded from group rule') : '';
     const stepLine = document.createElement('b');
     stepLine.className = row.done ? 'next-step complete' : 'next-step';
@@ -552,6 +621,7 @@ async function renderChats() {
     item.append(...controls);
     list.append(item);
     entries.push({item,button,source:row.source,duplicate,recent:!!row.recent,hasNote:!!row.note,workset:row.workset || '',
+      origins:['',pageType,...(grouped ? ['group'] : []),row.workset ? (row.automatic ? 'follow' : 'manual') : 'unassigned'],
       task:row.step ? (row.done ? 'done' : 'pending') : '',
       previous:!!row.backId,group:row.type === 'group' ? row.groupKey : '',project:row.project,suffix:row.suffix,
       target:row.ticket + '/' + (row.editId || ''),
@@ -560,6 +630,7 @@ async function renderChats() {
   }
   finder.hidden = !entries.length;
   if (finder.hidden) query.value = '';
+  showSources();
   showWorksets(request);
   showGroups(request);
   showFilters(request);
@@ -580,10 +651,11 @@ function status(state) {
     else if (state.error) text = label('未连上桌宠，请检查桌宠、端口和令牌。', 'Check that Desktop Pet is running and the port and token match.');
     else if (!state.count) text = label('已连接桌宠，请打开有独立网址的 AI 对话。', 'Connected. Open an AI chat with its own link.');
     else {
-      const total = type => state.sources?.filter(([,kind]) => type === kind).length || 0;
-      text = label('已连接 · ' + state.count + ' 个对话，' + total('group') + ' 个来自标签组，' + total('auto') + ' 个来自网页项目',
+      const groups = state.sources?.filter(([,kind]) => kind === 'group').length || 0;
+      const named = state.sources?.filter(([,kind,page]) => (page || kind) === 'auto').length || 0;
+      text = label('已连接 · ' + state.count + ' 个对话，网页识别项目名 ' + named + '，Chrome 标签组内 ' + groups,
         'Connected · ' + state.count + (state.count === 1 ? ' chat, ' : ' chats, ') +
-        total('group') + ' from groups, ' + total('auto') + ' from page projects');
+        named + ' with site project names, ' + groups + ' in Chrome groups');
     }
   }
   chats.hidden = !enabled || !state?.count || !!state.error;
@@ -592,16 +664,16 @@ function status(state) {
   el('check').hidden = !enabled || !sites.some(site => el(site).checked);
   if (el('check').hidden) el('checkResult').textContent = '';
   el('landing').hidden = true;
-  el('pending').hidden = !enabled || !state?.sources?.some(([site,type]) => type === 'pending' && el(site)?.checked);
+  el('pending').hidden = !enabled || !state?.sources?.some(([site,type,page]) => (page || type) === 'pending' && el(site)?.checked);
   for (const key of sites) {
     const value = el(key + 'State');
     if (!el(key).checked) {
       value.textContent = label('已暂停','Paused');
       continue;
     }
-    const types = state?.sources?.filter(row => row[0] === key).map(row => row[1]) || [];
-    const details = [['guest',guestSynced ? label('访客 · 已连桌宠','guest · paired') : label('访客 · 仅限扩展','guest · extension only')],['group',label('标签组','group')],['auto',label('网页项目','page')],['code',label('项目代号','project code')],
-      ['none',label('仅对话','chat only')],['pending',label('待确认','pending')]]
+    const types = state?.sources?.filter(row => row[0] === key).flatMap(row => row.slice(1)) || [];
+    const details = [['guest',guestSynced ? label('访客 · 已连桌宠','guest · paired') : label('访客 · 仅限扩展','guest · extension only')],['group',label('Chrome 组','Chrome group')],['auto',label('网页项目名','site project')],['code',label('项目代号','project code')],
+      ['none',label('未检出项目名','no site name')],['pending',label('网页待确认','site pending')]]
       .map(([type,title]) => [types.filter(t => t === type).length,title])
       .filter(([count]) => count).map(([count,title]) => title + ' ' + count);
     if (enabled && !details.length && state?.openSites?.includes(key)) {

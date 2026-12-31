@@ -401,16 +401,21 @@ class Bridge {
       this.landing = landing;
       this.rescan = false;
       for (const id of scans) void this.readProject(id);
-      // Store only provider and evidence type in the options report.
+      // A group controls the display name, but its presence proves nothing
+      // about a site's own project. Keep only the evidence category for the
+      // second signal. Neither that label nor a tab id belongs in status.
       const sources = [...found].map(([tab,identity]) => {
-        const { source, project } = identity;
-        let type = identity.type;
-        if (type !== 'group' && type !== 'guest') {
-          if (!same(this.checked.get(tab),found.get(tab))) type = 'pending';
-          else if (/^(项目|Project) #[0-9a-f]{8}$/.test(project)) type = 'code';
+        const { source } = identity;
+        if (identity.guest) return [source,'guest'];
+        const name = this.names[tab]?.project;
+        const pageType = !same(this.checked.get(tab),identity) ? 'pending' :
+          !name ? 'none' : /^(项目|Project) #[0-9a-f]{8}$/.test(name) ? 'code' : 'auto';
+        if (identity.type === 'group') {
+          identity.pageType = pageType;
+          return [source,'group',pageType];
         }
-        identity.type = type;
-        return [source,type];
+        identity.type = pageType;
+        return [source,pageType];
       });
       const named = sources.filter(([,type]) => type === 'group' || type === 'auto').length;
       const openSites = [...new Set([...landing.values()].map(item => item.source))];
@@ -448,13 +453,13 @@ class Bridge {
     const groups = new Map();
     for (const row of this.sent.values()) if (row.type === 'group' && !groups.has(row.groupId))
       groups.set(row.groupId,row.ticket);
-    return [...this.sent].map(([id,{source, link, ticket, project, type, binding, groupId}]) => {
+    return [...this.sent].map(([id,{source, link, ticket, project, type, binding, groupId, pageType}]) => {
       const note = this.notes[id];
       const rule = type === 'group' && this.follows[groupId];
       const automatic = !!rule && !note?.workset && note?.excluded !== rule.id;
       return {
         ...(this.canGoBack(ticket,this.backId) && { backId:this.backId }),
-        ...(type === 'group' && { groupKey:groups.get(groupId) }),
+        ...(type === 'group' && { groupKey:groups.get(groupId), pageType }),
         ...(rule && { following:rule.folder,automatic }),
         ...(note?.step && { step:note.step, done:!!note.done }),
         source, suffix:type === 'guest' ? binding.slice(0,6) : link.slice(-6), ticket, type, project:type === 'pending' ? '' : project,

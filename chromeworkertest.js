@@ -223,6 +223,24 @@ async function run() {
       {id:'test',url:chrome.runtime.getURL('options.html'),frameId:0,...fields},resolve));
     const cards = {type:'pet-chat-list'};
     const preview = {type:'pet-chat-preview'};
+    // A named Chrome group can mask a separate site label. The popup
+    // only needs its category. Neither the hidden name nor a guessed
+    // project should accompany the Chrome display name.
+    assert.equal((await popup(cards))[0].pageType,'pending');
+    const fromGroup = name => popup({type:'pet-project',project:name,link:links[0]},
+      {url:tabs[0].url,tab:tabs[0]});
+    for (const [text,expected] of [['','none'],['Project #abcdef12','code'],['Other project','auto'],['','none']]) {
+      assert.ok(await fromGroup(text));
+      await until(()=>state.status.sources[0][2]===expected,'Independent native project category');
+      const groupedCard = (await popup(cards))[0];
+      assert.equal(groupedCard.type,'group');
+      assert.equal(groupedCard.pageType,expected);
+      assert.equal(groupedCard.project,'同名项目');
+      assert.equal(state.status.sources[0].length,3);
+      assert.equal(bridge.list()[0].projectSource,'group');
+      assert.ok(!/Other project|Project #abcdef12/.test(JSON.stringify([state.status,groupedCard,bridge.list(),prefs])));
+    }
+    console.log('PASS grouped site evidence, explicit names vs codes, empty checks, hidden secondary names');
     for (const sender of [{id:'other'},{frameId:1},{tab:{incognito:true}},{url:tabs[1].url}]) {
       assert.equal(await popup(cards,sender),false);
       assert.equal(await popup(preview,sender),false);
@@ -291,6 +309,7 @@ async function run() {
     assert.ok(!pageMessages.some(([id,type])=>id===43 && type==='pet-project-rescan'));
     const guestRow = (await popup(cards)).at(-1);
     assert.equal(guestRow.type,'guest');
+    assert.equal(guestRow.pageType,undefined);
     const withVisitor = await popup(preview);
     assert.ok(!withVisitor.at(-1).preview && !JSON.stringify(withVisitor).includes('PRIVATE-GUEST'));
     assert.equal(guestRow.project,'');
@@ -471,6 +490,19 @@ async function run() {
     const fresh = links.slice(0,5).map((url,i)=>({url,id:80+i,windowId:100,groupId:9}));
     const visitor = {id:87,windowId:100,groupId:9,url:tempLink};
     const group9 = async () => (await popup(cards)).slice(6).filter(r=>r.type==='group');
+    // Session storage changes before the group rescan and loopback sync.
+    // A working rule or a cleared storage key alone does not mean that
+    // Chrome's new membership has been published to the popup yet.
+    const publishedGroup = async (following,label) => {
+      await until(()=>{
+        const settled = vm.runInContext('bridge && !bridge.syncing && !bridge.dirty && bridge.listVersion',env);
+        return !!settled && state.status?.listVersion === settled && !!state.follows?.[9] === following;
+      },label);
+      const rows = await group9();
+      assert.equal(rows.length,4,label);
+      assert.ok(rows.every(row=>row.project===renamed && !!row.following===following),label);
+      return rows;
+    };
     tabs.push(fresh[0],visitor);
     chrome.tabs.onCreated.emit(fresh[0]);
     await until(()=>state.status?.count===8,'One candidate and an anonymous visitor');
@@ -527,12 +559,24 @@ async function run() {
     assert.ok((await group9())[2].automatic,'Exclusion belongs only to the old rule');
     renamed='新标签组';
     chrome.tabGroups.onUpdated.emit({id:9,title:renamed});
-    await until(()=>!state.follows && bridge.list()[6]?.project===renamed,'Rename cancels rule');
-    assert.ok((await group9()).every(r=>!r.following && !r.workset));
-    assert.equal(await follow(await group9()),true);
+    const afterRename = await publishedGroup(false,'Rename cancels rule');
+    assert.equal(bridge.list()[6]?.project,renamed);
+    assert.ok(afterRename.every(r=>!r.workset));
+    assert.equal(await follow(afterRename),true);
+    const followed = await publishedGroup(true,'Renamed group is live');
+    const priorVersion = state.status.listVersion;
+    const priorRule = state.follows[9].id;
     chrome.tabGroups.onRemoved.emit({id:9});
-    await until(()=>!state.follows,'Old rule cannot apply to a reused group ID');
-    assert.equal(await follow(await group9()),true);
+    const reused = await publishedGroup(false,'Old rule cannot apply to a reused group ID');
+    assert.notEqual(state.status.listVersion,priorVersion);
+    assert.ok(reused.every((r,i)=>!r.workset && r.ticket!==followed[i].ticket));
+    assert.equal(await follow(followed),false,'Stale click must not re-enable a removed group');
+    assert.equal(state.follows,undefined);
+    assert.equal(await follow(reused),true,'One explicit follow on a fresh group snapshot');
+    assert.notEqual(state.follows[9].id,priorRule);
+    assert.equal(await follow(followed,false),false,'Old stop action must not remove the new rule');
+    assert.ok((await publishedGroup(true,'New rule is active')).every(r=>r.automatic));
+    console.log('PASS published group after removal, stale start and stop rejected, one explicit re-follow');
     for (const tab of fresh) closeTab(tab);
     await until(()=>state.status?.count===7 && !state.follows,'No eligible chats left in followed group');
     closeTab(visitor);

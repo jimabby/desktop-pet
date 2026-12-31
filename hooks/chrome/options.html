@@ -22,6 +22,8 @@
         <label for="findChat" id="findLabel">搜索项目、工作集、AI、备注或下一步</label>
         <input id="findChat" type="search" maxlength="120" autocomplete="off" spellcheck="false" aria-controls="chatList" aria-describedby="matchCount">
         <button type="button" id="resumeWorkset" aria-controls="chatList" hidden></button>
+        <select id="sourceFilter" aria-label="按项目来源或归类方式筛选" aria-controls="chatList" aria-describedby="sourceHint" hidden></select>
+        <small id="sourceHint" hidden></small>
         <select id="worksetFilter" aria-label="按工作集筛选" aria-controls="chatList" hidden></select>
         <div id="chatFilters" role="group" aria-label="筛选对话" hidden></div>
         <div id="taskFilters" role="group" aria-label="按下一步状态筛选" hidden>
@@ -63,7 +65,7 @@
       <small id="sitesError" role="alert"></small>
     </fieldset>
     <small id="landing" hidden>「已打开」只表示检测到站点。首页和登录页无法验证项目或回跳。请打开有独立网址的对话。</small>
-    <small id="pending" hidden>网页尚未确认项目。可重新检查，或给对话所在的 Chrome 标签组命名。刷新页面可能丢失匿名对话。</small>
+    <small id="pending" hidden>部分网页尚未确认项目。可重新检查，无须刷新标签。手动刷新可能丢失匿名对话。</small>
     <button type="button" id="check" hidden>重新检查对话和项目</button>
     <small id="checkResult" role="status"></small>
     <small id="focus" role="status"></small>

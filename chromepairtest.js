@@ -123,13 +123,18 @@ async function test(language) {
   update('pending');
   assert.equal(get('landing').hidden,true);
   assert.equal(get('pending').hidden,false);
-  assert.equal(get('geminiState').textContent,ui('待确认 1','pending 1'));
+  assert.equal(get('geminiState').textContent,ui('网页待确认 1','site pending 1'));
   update('none');
   assert.equal(get('pending').hidden,true);
-  assert.equal(get('geminiState').textContent,ui('仅对话 1','chat only 1'));
+  assert.equal(get('geminiState').textContent,ui('未检出项目名 1','no site name 1'));
   assert.ok(get('status').textContent.includes(ui('1 个对话','1 chat,')));
   changed({status:{newValue:{count:3,named:3,sources:[['chatgpt','group'],['gemini','group'],['claude','auto']]}}},'session');
-  assert.ok(get('status').textContent.includes(ui('2 个来自标签组，1 个来自网页项目','2 from groups, 1 from page projects')));
+  assert.ok(get('status').textContent.includes(ui('网页识别项目名 1，Chrome 标签组内 2','1 with site project names, 2 in Chrome groups')));
+  changed({status:{newValue:{count:3,named:3,sources:[['gemini','group','pending'],['claude','group','auto'],['chatgpt','group','code']]}}},'session');
+  assert.ok(get('status').textContent.includes(ui('网页识别项目名 1，Chrome 标签组内 3','1 with site project names, 3 in Chrome groups')));
+  assert.equal(get('pending').hidden,false);
+  assert.ok(get('claudeState').textContent.includes(ui('网页项目名','site project')));
+  assert.ok(get('chatgptState').textContent.includes(ui('项目代号','project code')));
   assert.ok(providers.every(site => get(site).checked));
   assert.equal(get('sites').disabled,false);
   assert.equal(get('chatList').children.length,0);
@@ -332,6 +337,9 @@ async function test(language) {
   press('Escape');
   const worksets = get('worksetFilter');
   const select = value => { worksets.value = value; worksets.onchange(); };
+  const sources = get('sourceFilter');
+  const origin = value => { sources.value = value; sources.onchange(); };
+  const sourceCount = key => sources.children.find(o => o.value===key).textContent.split(' · ').at(-1);
   assert.equal(worksets.hidden,true);
   pair()[1].onclick();
   get('workset').value='  南墙  ';
@@ -397,7 +405,7 @@ async function test(language) {
   press('Escape');
   extra = savedExtra;
   await get('chats').ontoggle();
-  select(':unassigned');
+  origin('unassigned');
   assert.equal(visible().length,4);
   press('Escape');
   find('南墙');
@@ -467,6 +475,63 @@ async function test(language) {
   assert.equal(get('taskFilters').hidden,true);
   assert.equal(note,'白塔');
   console.log('PASS local next steps, workset, AI and search filters, guest, exact return, done, reopen and hide',language);
+  extra = [
+    {source:'gemini',type:'group',pageType:'none',groupKey:'A',project:'北街',suffix:'bbbbba',ticket:'noName',step:'核对库存'},
+    {source:'gemini',type:'group',pageType:'auto',groupKey:'A',project:'北街',suffix:'bbbbbb',ticket:'withName',step:'核对数量',workset:'出摊'},
+    {source:'chatgpt',type:'guest',project:'',suffix:'bbbbbc',ticket:'visitor',workset:'出摊',step:'核对档期'},
+    {source:'claude',type:'group',pageType:'auto',groupKey:'B',project:'北街',suffix:'bbbbbd',ticket:'peer',workset:'出摊',automatic:true,following:'出摊'},
+    {source:'grok',type:'auto',project:'北街',suffix:'bbbbbe',ticket:'native'},
+    {source:'deepseek',type:'none',project:'',suffix:'bbbbbf',ticket:'empty'},
+    {source:'chatgpt',type:'code',project:'Project #bbbbbaaa',suffix:'bbbbbg',ticket:'code'}
+  ];
+  await get('chats').ontoggle();
+  assert.equal(sourceCount('auto'),'3');
+  assert.equal(sourceCount('group'),'4');
+  assert.equal(sourceCount('manual'),'2');
+  assert.equal(sourceCount('follow'),'1');
+  assert.equal(sourceCount('unassigned'),'5');
+  assert.equal(sourceCount('none'),'2');
+  assert.equal(sourceCount('pending'),'1','An older group card is not a negative site check');
+  for (const key of ['guest','code','follow']) {
+    origin(key);
+    assert.equal(visible().length,1);
+    assert.ok(visible()[0].children[0]['aria-label'].includes(
+      key==='guest'?ui('访客','Guest'):key==='code'?ui('仅项目代号','Project code only'):ui('跟随标签组','Following group')));
+  }
+  press('Escape');
+  groups.children[0].click();
+  pending.onclick();
+  assert.equal(sourceCount('group'),'2');
+  assert.equal(sourceCount('auto'),'1');
+  assert.equal(sourceCount('unassigned'),'1');
+  origin('manual');
+  assert.equal(visible().length,1);
+  const labels = visible()[0].children[0]['aria-label'];
+  for (const text of [ui('手动工作集','Manual workset'),ui('Chrome 标签组','Chrome tab group'),ui('网页也有项目名','Site name also detected')])
+    assert.ok(labels.includes(text));
+  select('出摊');
+  assert.equal(visible().length,1,'Workset stays inside selected Chrome group');
+  assert.equal(worksets.children[1].textContent,'出摊 · 1');
+  select('');
+  origin('unassigned');
+  assert.equal(visible().length,1);
+  assert.ok(visible()[0].children[0]['aria-label'].includes(ui('网页未检出项目名','No site project name found')));
+  press();
+  assert.equal(returns.pop(),'noName');
+  await new Promise(resolve=>setImmediate(resolve));
+  origin('none');
+  extra[0].pageType='auto';
+  await get('chats').ontoggle();
+  assert.equal(visible().length,0,'Evidence changes never broaden a selection');
+  assert.equal(sourceCount('none'),'0');
+  press();
+  assert.equal(returns.length,3);
+  assert.ok(!JSON.stringify([prefs,lastClick]).includes('核对'));
+  press('Escape');
+  assert.equal(visible().length,8);
+  extra=[];
+  await get('chats').ontoggle();
+  console.log('PASS independent site evidence and local group, guest, assignment, task intersection and expired source',language);
   const peek = get('peekTitles');
   const reveal = value => { peek.checked = value; return peek.onchange(); };
   const textInList = () => JSON.stringify(get('chatList'));
@@ -524,6 +589,9 @@ async function test(language) {
   assert.equal(returns.length,3);
   assert.equal(q.value,'');
   assert.equal(get('finder').hidden,true);
+  assert.equal(sources.hidden,true);
+  assert.equal(sources.children.length,0);
+  assert.equal(get('sourceHint').textContent,'');
   assert.equal(filters.hidden,true);
   assert.equal(filters.children.length,0);
   get('chats').open=true;
@@ -567,7 +635,7 @@ async function test(language) {
   assert.ok(providers.every(site => !get(site).checked));
   await pause('gemini',false);
   update('auto');
-  assert.equal(get('geminiState').textContent,ui('网页项目 1','page 1'));
+  assert.equal(get('geminiState').textContent,ui('网页项目名 1','site project 1'));
   assert.equal(get('claude').checked,false);
   assert.equal(get('token').value,'');
   console.log('PASS local file, invalid inputs, trusted storage, site choices across disconnect and manual pairing',language);
