@@ -8,20 +8,21 @@ if (!zh) {
     heading: 'Return to an AI chat',
     sitesLabel: 'Sites to include',
     chatsLabel: 'View projects and return to a chat',
-    notePrivacy: 'Up to 20 characters. Labels stay in the extension for this browser session. Save a blank label to clear it.',
-    findLabel: 'Search by project, AI or label',
-    saveNote: 'Save label', cancelNote: 'Cancel',
+    worksetLabel: 'Workset · group chats across AIs',
+    notePrivacy: 'Label up to 20 characters. Choose or name a workset up to 32 characters. Both stay in this extension for the browser session. Clear a field to remove it.',
+    findLabel: 'Find a project, workset, AI or label',
+    saveNote: 'Save', cancelNote: 'Cancel',
     sitesHint: 'Uncheck a site to stop project detection and remove its task cards. Your tabs stay open.',
     pending: 'A page has not confirmed its project. Check again or name the Chrome tab group. Reloading may lose an anonymous chat.',
     landing: 'Site open, but the link does not identify a chat. Open a conversation with its own URL. Home and sign-in pages do not create task cards.',
     check: 'Check chats and projects again',
-    intro: 'Give a Chrome tab group the name of your project. Desktop Pet uses that name first, then an explicit project label from the site. Otherwise the project stays blank.',
+    intro: 'Give a Chrome tab group the name of your project. Desktop Pet uses that name first, then an explicit project label from the site. Choose Organize to group chats across AIs in a workset visible only in this extension.',
     hint: 'Copy the local port and token from Desktop Pet settings under Advanced.',
     pair: 'Pair from local file',
     path: 'Select Desktop Pet’s pet-connection.json on this device. No upload or clipboard needed.',
     portLabel: 'Local port', tokenLabel: 'Local token',
     connect: 'Save and enable', disconnect: 'Disable and clear token',
-    privacy: 'When enabled, this extension sends the canonical saved chat link, tab ID, random revision, AI name and project to the local app. It ignores incognito tabs, page titles and messages. The token stays in local extension storage on this browser.'
+    privacy: 'ChatGPT guest chats stay in this extension. When enabled, this extension sends the canonical saved chat link, tab ID, random revision, AI name and project to the local app. It ignores incognito tabs, page titles and messages. The token stays in local extension storage on this browser.'
   };
   for (const [id,text] of Object.entries(english)) el(id).textContent = text;
 }
@@ -41,34 +42,41 @@ function focused(target) {
 // replies if the page is hidden, a site is paused, or a later scan wins.
 const chats = el('chats'), list = el('chatList'), hint = el('chatHint');
 let listRequest = 0;
-const editor = el('noteEditor'), note = el('note');
+const editor = el('noteEditor'), note = el('note'), workset = el('workset');
+const worksets = el('worksetFilter'), suggestions = el('worksetNames');
+if (!zh) worksets.setAttribute('aria-label','Filter by workset');
 function closeEditor() {
   editor.hidden = true;
   note.value = '';
+  workset.value = '';
   el('noteLabel').textContent = '';
   el('saveNote').onclick = null;
   el('saveNote').disabled = false;
 }
-el('cancelNote').onclick = () => { closeEditor(); hint.textContent = ''; };
-note.onkeydown = event => {
-  if (event.isComposing) return;
-  if (event.key === 'Enter') el('saveNote').click();
+el('cancelNote').onclick = () => { void renderChats(); };
+note.onkeydown = workset.onkeydown = event => {
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return;
+  // Workset suggestions may consume Enter to accept a completion.
+  if (event.key === 'Enter' && event.target !== workset) el('saveNote').click();
   if (event.key === 'Escape') el('cancelNote').click();
 };
 function editNote(row, request) {
-  if (request !== listRequest || !el(row.source).checked) return;
+  if (request !== listRequest || !chats.open || chats.hidden || !el(row.source).checked) return;
   closeEditor();
   hint.textContent = '';
   editor.hidden = false;
   el('noteLabel').textContent = names[row.source] + ' #' + row.suffix + label(' 的备注',' label');
   note.value = row.note || '';
+  workset.value = row.workset || '';
   const save = el('saveNote');
   save.onclick = async function submit() {
-    if (request !== listRequest || editor.hidden || save.disabled || !el(row.source).checked) return;
+    if (request !== listRequest || !chats.open || chats.hidden || editor.hidden || save.disabled || !el(row.source).checked) return;
     save.disabled = true;
-    const text = note.value.trim();
+    const text = note.value.trim(), assigned = workset.value.trim();
     let ok = false;
-    try { ok = await chrome.runtime.sendMessage({type:'pet-chat-note',ticket:row.ticket,text}); } catch {}
+    try {
+      ok = await chrome.runtime.sendMessage({type:'pet-chat-note', ticket:row.ticket, editId:row.editId, text, workset:assigned});
+    } catch {}
     if (request !== listRequest || save.onclick !== submit) return;
     save.disabled = false;
     if (!ok) {
@@ -77,7 +85,7 @@ function editNote(row, request) {
     }
     await renderChats();
     if (request + 1 === listRequest)
-      hint.textContent = text ? label('已保存到本次会话。','Saved for this session.') : label('备注已清除。','Label cleared.');
+      hint.textContent = text || assigned ? label('已保存到本次会话。','Saved for this session.') : label('已清除归类和备注。','Workset and label cleared.');
   };
   note.focus();
   note.select();
@@ -86,6 +94,42 @@ function editNote(row, request) {
 const finder = el('finder'), query = el('findChat'), result = el('matchCount');
 const fold = text => text.normalize('NFKC').toLowerCase();
 let entries = [], single = null, scope = '', chips = [];
+// A workset is an exact manual selection, independent of the project's
+// evidence and provider. An expired selection must never switch to another chat.
+let folder = '', enterTarget = '';
+const unassigned = ':unassigned', vanished = ':vanished';
+function showWorksets() {
+  const totals = new Map();
+  for (const e of entries) if (e.workset) totals.set(e.workset,(totals.get(e.workset) || 0) + 1);
+  if (folder && folder !== unassigned && !totals.has(folder)) folder = vanished;
+  if (!totals.size && !folder) return;
+  const add = (value,text) => {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = text;
+    worksets.append(option);
+  };
+  add('',label('全部工作集','All worksets') + ' · ' + entries.length);
+  for (const [name,count] of totals) {
+    add(name, name + ' · ' + count);
+    const choice = document.createElement('option');
+    choice.value = name;
+    suggestions.append(choice);
+  }
+  const remaining = entries.filter(e => !e.workset).length;
+  if (remaining || folder === unassigned) add(unassigned,label('未归类','Unassigned') + ' · ' + remaining);
+  if (folder === vanished) add(vanished,label('工作集已清除','Workset cleared') + ' · 0');
+  worksets.hidden = false;
+  worksets.value = folder;
+}
+worksets.onchange = () => {
+  if (!chats.open || chats.hidden || worksets.hidden) return;
+  folder = worksets.value;
+  closeEditor();
+  hint.textContent = '';
+  filterChats();
+  query.focus();
+};
 function resetScope() {
   scope = '';
   chips = [];
@@ -128,25 +172,36 @@ function inScope(entry, key) {
   return !key || entry.source === key || (key === 'recent' && entry.recent) ||
     (key === 'hasNote' && entry.hasNote);
 }
-function filterChats() {
+function filterChats(explicit = true) {
   const terms = fold(query.value).trim().split(/\s+/).filter(Boolean);
   let count = 0;
   single = null;
   const found = [];
   for (const entry of entries) {
-    const {item,button,fields} = entry;
-    const match = terms.every(t => fields.some(f => f.includes(t)));
+    const {item,fields} = entry;
+    const match = (!folder || (folder === unassigned ? !entry.workset : entry.workset === folder)) &&
+      terms.every(t => fields.some(f => f.includes(t)));
     if (match) found.push(entry);
     item.hidden = !match || !inScope(entry,scope);
-    if (!item.hidden && ++count === 1) single = button;
+    if (!item.hidden && ++count === 1) single = entry;
   }
   for (const {key,chip,title} of chips) {
     const total = found.filter(entry => inScope(entry,key)).length;
     chip.textContent = title + ' ' + total;
     chip.setAttribute('aria-pressed',String(scope === key));
   }
-  if (count !== 1 || (!terms.length && !scope)) single = null;
-  result.textContent = !terms.length && !scope ? '' : !count
+  if (count !== 1 || (!terms.length && !scope && !folder)) single = null;
+  // If another card becomes the sole match while the user is typing,
+  // Enter must not jump to it without an explicit choice.
+  const target = single?.target || '';
+  if (!explicit && target && target !== enterTarget) {
+    single = null;
+    enterTarget = '';
+    result.textContent = label('列表已更新，请点选对话。','List changed. Select the chat to confirm.');
+    return;
+  }
+  enterTarget = target;
+  result.textContent = !terms.length && !scope && !folder ? '' : !count
     ? label('没有匹配的对话，试试更短的关键词。','No matches. Try a shorter search.')
     : count === 1 ? label('找到 1 个对话，按回车切回。','One match. Press Enter to return.')
     : label('找到 ' + count + ' 个对话，点选一个。', count + ' matches. Choose a chat.');
@@ -158,14 +213,16 @@ query.oninput = () => {
 };
 query.onkeydown = event => {
   if (event.isComposing || event.keyCode === 229 || event.repeat) return;
-  if (event.key === 'Escape' && (query.value || scope)) {
+  if (event.key === 'Escape' && (query.value || scope || folder)) {
     event.preventDefault();
     scope = '';
+    folder = '';
+    worksets.value = '';
     query.value = '';
     query.oninput();
   } else if (event.key === 'Enter') {
     event.preventDefault();
-    if (single && editor.hidden && chats.open && !chats.hidden && !finder.hidden) single.click();
+    if (single && editor.hidden && chats.open && !chats.hidden && !finder.hidden) single.button.click();
   }
 };
 async function renderChats() {
@@ -174,6 +231,9 @@ async function renderChats() {
   list.replaceChildren();
   hint.textContent = '';
   entries = [];
+  worksets.hidden = true;
+  worksets.replaceChildren();
+  suggestions.replaceChildren();
   chips = [];
   filters.hidden = true;
   filters.replaceChildren();
@@ -181,6 +241,7 @@ async function renderChats() {
   result.textContent = '';
   if (!enabled || chats.hidden || !chats.open) {
     scope = '';
+    folder = enterTarget = '';
     finder.hidden = true;
     query.value = '';
     return;
@@ -190,12 +251,13 @@ async function renderChats() {
   if (request !== listRequest || !chats.open || chats.hidden) return;
   if (!Array.isArray(cards) || !cards.length) {
     scope = '';
+    folder = enterTarget = '';
     finder.hidden = true;
     query.value = '';
     hint.textContent = label('列表更新中，请重新检查。','Updating. Check again in a moment.');
     return;
   }
-  const origins = {group:label('标签组','Group'), auto:label('网页项目','Page'),
+  const origins = {guest:label('访客 · 仅限扩展','Guest · extension only'), group:label('标签组','Group'), auto:label('网页项目','Page'),
     code:label('项目代号','Code'), pending:label('待确认','Pending'), none:label('仅对话','Chat only')};
   for (const row of cards) {
     if (!sites.includes(row.source) || !el(row.source).checked) continue;
@@ -208,32 +270,38 @@ async function renderChats() {
       (row.recent ? label(' · 上次切回',' · Last switch') : '');
     const action = document.createElement('span');
     action.textContent = label('回原标签','Return');
-    button.append(project,detail,action);
+    const manual = document.createElement('b');
+    manual.className = 'workset';
+    manual.textContent = row.workset ? label('工作集 · ','Workset · ') + row.workset : '';
+    button.append(project,detail,action,...(row.workset ? [manual] : []));
     button.onclick = async () => {
       if (request !== listRequest || item.hidden || !chats.open || button.disabled || !el(row.source).checked) return;
       button.disabled = true;
       let ok = false;
-      try { ok = await chrome.runtime.sendMessage({type:'pet-chat-focus',ticket:row.ticket}); } catch {}
+      try { ok = await chrome.runtime.sendMessage({type:'pet-chat-focus',ticket:row.ticket,editId:row.editId}); } catch {}
       if (request !== listRequest) return;
       if (!ok) hint.textContent = label('对话或项目已变化，请重新检查。','Chat or project changed. Check again.');
       else { button.disabled = false; hint.textContent = label('已切回原标签。','Returned to original tab.'); }
     };
     const edit = document.createElement('button');
     edit.type = 'button';
-    edit.textContent = row.note ? label('修改','Edit') : label('备注','Label');
+    edit.textContent = row.note || row.workset ? label('修改','Edit') : label('归类','Organize');
     edit.setAttribute('aria-label', edit.textContent + ' ' + names[row.source] + ' #' + row.suffix);
     edit.onclick = () => { if (!item.hidden) editNote(row,request); };
     const item = document.createElement('div');
     item.setAttribute('data-site',row.source);
-    button.setAttribute('aria-label',project.textContent + ' · ' + detail.textContent + ' · ' + action.textContent);
+    button.setAttribute('aria-label',project.textContent + ' · ' + detail.textContent + (manual.textContent ? ' · ' + manual.textContent : '') + ' · ' + action.textContent);
     item.append(button,edit);
     list.append(item);
-    entries.push({item,button,source:row.source,recent:!!row.recent,hasNote:!!row.note,fields:[row.project, names[row.source], row.note, '#' + row.suffix].filter(Boolean).map(fold)});
+    entries.push({item,button,source:row.source,recent:!!row.recent,hasNote:!!row.note,workset:row.workset || '',
+      target:row.ticket + '/' + (row.editId || ''),
+      fields:[row.project, row.workset, names[row.source], row.note, '#' + row.suffix].filter(Boolean).map(fold)});
   }
   finder.hidden = !entries.length;
   if (finder.hidden) query.value = '';
+  showWorksets();
   showFilters(request);
-  filterChats();
+  filterChats(false);
 }
 chats.ontoggle = renderChats;
 document.addEventListener?.('visibilitychange', () => { if (document.hidden) { chats.open = false; void renderChats(); } });
@@ -244,7 +312,7 @@ function status(state) {
   if (enabled && state) {
     if (!sites.some(site => el(site).checked)) text = label('所有站点已暂停', 'All sites paused');
     else if (state.error) text = label('未连上桌宠，请检查桌宠、端口和令牌。', 'Check that Desktop Pet is running and the port and token match.');
-    else if (!state.count) text = label('已连接桌宠，请打开已保存的 AI 对话。', 'Connected. Open a saved AI conversation.');
+    else if (!state.count) text = label('已连接桌宠，请打开有独立网址的 AI 对话。', 'Connected. Open an AI chat with its own link.');
     else text = label('已连接 · ' + state.count + ' 个对话，' + state.named + ' 个有项目名',
       'Connected · ' + state.count + (state.count === 1 ? ' chat, ' : ' chats, ') + state.named + ' with a project');
   }
@@ -262,7 +330,7 @@ function status(state) {
       continue;
     }
     const types = state?.sources?.filter(row => row[0] === key).map(row => row[1]) || [];
-    const details = [['group',label('标签组','group')],['auto',label('网页项目','page')],['code',label('项目代号','project code')],
+    const details = [['guest',label('访客 · 仅限扩展','guest · extension only')],['group',label('标签组','group')],['auto',label('网页项目','page')],['code',label('项目代号','project code')],
       ['none',label('仅对话','chat only')],['pending',label('待确认','pending')]]
       .map(([type,title]) => [types.filter(t => t === type).length,title])
       .filter(([count]) => count).map(([count,title]) => title + ' ' + count);
@@ -322,6 +390,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
   if (area === 'session' && changes.lastFocus) focused(changes.lastFocus.newValue);
   if (area === 'session' && changes.status) status(changes.status.newValue);
+  else if (area === 'session' && changes.notes && chats.open && editor.hidden) void renderChats();
 });
 document.querySelector('form').onsubmit = async event => {
   event.preventDefault();

@@ -28,13 +28,14 @@ async function test(language) {
   const get = id => fields.get(id);
   const actions = [];
   const prefs = {};
-  let note = '', extra = [], returns = [];
+  let note = '', workset = '', extra = [], returns = [];
   const chrome = { runtime:{async sendMessage(m){
-    if (m.type==='pet-chat-list') return [{source:'gemini',type:'group',suffix:'19abcd',project:'北街',ticket:'example',note,recent:true},...extra];
+    if (m.type==='pet-chat-list') return [{source:'gemini',type:'group',suffix:'19abcd',project:'北街',ticket:'example',note,workset,recent:true},...extra];
     if (m.type==='pet-chat-note') {
       assert.equal(m.ticket,'example');
       if (m.text === '<bad>') return false;
       note = m.text;
+      workset = m.workset;
       return true;
     }
     if (m.type==='pet-chat-focus') { returns.push(m.ticket); return true; }
@@ -79,6 +80,8 @@ async function test(language) {
   assert.equal(get('landing').hidden,false);
   await get('check').onclick();
   assert.ok(get('checkResult').textContent.includes(ui('不会刷新','will not reload')));
+  changed({status:{newValue:{count:1,named:0,sources:[['chatgpt','guest']]}}},'session');
+  assert.equal(get('chatgptState').textContent,ui('访客 · 仅限扩展 1','guest · extension only 1'));
   update('pending');
   assert.equal(get('landing').hidden,true);
   assert.equal(get('pending').hidden,false);
@@ -187,6 +190,73 @@ async function test(language) {
   assert.equal(returns.length,3);
   await new Promise(resolve=>setImmediate(resolve));
   console.log('PASS five provider filters, counts, exact switch and stale chip',language);
+  press('Escape');
+  const worksets = get('worksetFilter');
+  const select = value => { worksets.value = value; worksets.onchange(); };
+  assert.equal(worksets.hidden,true);
+  pair()[1].onclick();
+  get('workset').value='  南墙  ';
+  get('workset').onkeydown({key:'Enter',isComposing:true});
+  get('workset').onkeydown({key:'Enter',keyCode:229});
+  assert.equal(workset,'');
+  await get('saveNote').onclick();
+  assert.equal(workset,'南墙');
+  assert.equal(get('workset').value,'');
+  assert.equal(note,'白塔');
+  assert.equal(worksets.hidden,false);
+  assert.equal(get('worksetNames').children[0].value,'南墙');
+  assert.equal(pair()[0].children[0].textContent,'「白塔」 北街');
+  assert.ok(pair()[0].children.at(-1).textContent.endsWith('南墙'));
+  assert.ok(!JSON.stringify(prefs).includes('南墙'));
+  extra[1].workset='南墙';
+  extra[2].workset='南墙灯市';
+  await get('chats').ontoggle();
+  select('南墙');
+  assert.equal(visible().length,2);
+  assert.equal(chip('claude').textContent,'Claude 1');
+  assert.equal(chip('grok').textContent,'Grok 0');
+  press();
+  assert.equal(returns.length,3);
+  chip('claude').click();
+  press();
+  assert.equal(returns.pop(),'peer1');
+  await new Promise(resolve=>setImmediate(resolve));
+  // A provider or card disappearing during a refresh must not silently
+  // redirect Enter to a different, similarly named card.
+  const savedExtra = extra;
+  extra = [];
+  await get('chats').ontoggle();
+  assert.equal(visible().length,1);
+  press();
+  assert.equal(returns.length,3);
+  assert.equal(get('matchCount').textContent,ui('列表已更新，请点选对话。','List changed. Select the chat to confirm.'));
+  select('南墙');
+  press();
+  assert.equal(returns.pop(),'example');
+  await new Promise(resolve=>setImmediate(resolve));
+  pair()[1].onclick();
+  assert.equal(get('workset').value,'南墙');
+  get('workset').value='';
+  await get('saveNote').onclick();
+  assert.equal(note,'白塔');
+  assert.equal(visible().length,0);
+  press();
+  assert.equal(returns.length,3);
+  assert.ok(!JSON.stringify(worksets).includes('南墙'));
+  press('Escape');
+  extra = savedExtra;
+  await get('chats').ontoggle();
+  select(':unassigned');
+  assert.equal(visible().length,4);
+  press('Escape');
+  find('南墙');
+  assert.equal(visible().length,2);
+  press('Escape');
+  extra = [];
+  await get('chats').ontoggle();
+  assert.equal(worksets.hidden,true);
+  assert.equal(get('worksetNames').children.length,0);
+  console.log('PASS manual worksets, exact cross-AI selection, stale single result and cleanup',language);
   extra = [];
   await get('chats').ontoggle();
   press();
@@ -210,6 +280,7 @@ async function test(language) {
   assert.equal(pair()[0].children[0].textContent,'北街');
   pair()[1].onclick();
   get('note').value='unsaved';
+  get('workset').value='unsaved project';
   get('port').value = 7889;
   await pause('gemini',true);
   assert.equal(get('port').value,7889);
@@ -218,6 +289,7 @@ async function test(language) {
   assert.equal(get('noteEditor').hidden,true);
   assert.equal(get('note').value,'');
   assert.equal(get('chatList').children.length,0);
+  assert.equal(get('workset').value,'');
   assert.equal(get('geminiState').textContent,ui('已暂停','Paused'));
   update('pending');
   assert.equal(get('pending').hidden,true);

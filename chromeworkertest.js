@@ -226,11 +226,60 @@ async function run() {
       assert.equal(await popup(cards,sender),false);
     }
     const previews = await popup(cards);
-    const name = (row,text,sender) => popup({type:'pet-chat-note',ticket:row.ticket,text},sender);
+    const name = (row,text,sender,workset='') =>
+      popup({type:'pet-chat-note',ticket:row.ticket,editId:row.editId,text,workset},sender);
     assert.equal(previews.length,6);
     assert.ok(!/https:|private|同名项目/.test(JSON.stringify(state.status)));
     assert.ok(!/https:|private|abcdef-private|binding/.test(JSON.stringify(previews)));
-    const pick = row => popup({type:'pet-chat-focus',ticket:row.ticket});
+    const pick = row => popup({type:'pet-chat-focus',ticket:row.ticket,editId:row.editId});
+    // A guest link is local to its tab. Never make it a saved project or
+    // let an older desktop bridge reject a batch of otherwise valid chats.
+    const routes = require('./hooks/chrome/routes');
+    const tempId = randomUUID(), tempLink = 'https://chatgpt.com/uc/' + tempId;
+    const temp = {id:43, windowId:49, groupId:8, url:tempLink + '/?test=private#not-sent'};
+    assert.equal(routes.route(tempLink),null);
+    assert.equal(routes.chat(temp).guest,true);
+    assert.equal(routes.chat(temp).link,tempLink);
+    for (const url of [tempLink + '/settings',tempLink + '/login','https://chatgpt.com/uc/',
+          'https://chatgpt.com/uc/login', 'https://chatgpt.com/auth/login', 'https://chatgpt.com/uc/' + tempId.slice(0,-1),
+          'https://chatgpt.com/g/g-p-123456/uc/' + tempId, 'https://chat.openai.com/uc/' + tempId,
+          'https://claude.ai/uc/' + tempId, 'https://chatgpt.com.other.example/uc/' + tempId,
+          'https://user@chatgpt.com/uc/' + tempId, 'https://chatgpt.com:444/uc/' + tempId])
+      assert.equal(routes.chat({...temp,url}),null,url);
+    assert.equal(routes.chat({...temp,incognito:true}),null);
+    tabs.push(temp);
+    chrome.tabs.onCreated.emit(temp);
+    await until(()=>state.status?.count===7,'Guest beside six desktop tabs');
+    assert.equal(state.status.named,named + 1);
+    assert.equal(state.status.sources.at(-1)[1],'guest');
+    assert.equal(await ready(temp),false);
+    assert.ok(!pageMessages.some(([id,type])=>id===43 && type==='pet-project-rescan'));
+    const guestRow = (await popup(cards)).at(-1);
+    assert.equal(guestRow.type,'guest');
+    assert.equal(guestRow.project,'');
+    assert.equal(guestRow.suffix,tempId.slice(-6));
+    assert.equal(await name(guestRow,'',{},'客人工作集'),true);
+    const guestCard = (await popup(cards)).at(-1);
+    assert.equal(guestCard.workset,'客人工作集');
+    assert.equal(await pick(guestCard),true);
+    assert.deepEqual(calls.splice(0), [['tab',43],['window',49]]);
+    assert.deepEqual(bridge.list().map(e=>e.link),links);
+    assert.ok(!JSON.stringify([prefs,state,bridge.list(),guestCard]).includes(tempLink));
+    const changedGuest = 'https://chatgpt.com/uc/' + randomUUID();
+    temp.pendingUrl = changedGuest;
+    assert.equal(await pick(guestCard),false);
+    delete temp.pendingUrl;
+    temp.url = changedGuest;
+    chrome.tabs.onUpdated.emit(temp.id,{url:temp.url},temp);
+    assert.equal(await pick(guestCard),false);
+    assert.deepEqual(calls,[]);
+    await until(()=>state.status?.count===7 && !state.notes?.[43],'Guest navigation clears manual workset');
+    assert.ok(!JSON.stringify(state).includes('客人工作集'));
+    closeTab(temp);
+    await until(()=>state.status?.count===6,'Guest closes independently');
+    assert.equal(await pick(guestCard),false);
+    assert.deepEqual(bridge.list().map(e=>e.link),links);
+    console.log('PASS ChatGPT /uc/ guest, extension only, exact tab, stale navigation, mixed batch and invalid pages');
     assert.equal(await popup({type:'pet-chat-focus',link:tabs[0].url,tab:10}),false);
     for (const [i,card] of previews.entries()) {
       assert.equal(card.suffix,links[i].slice(-6));
@@ -245,7 +294,9 @@ async function run() {
     }
     for (const label of ['x'.repeat(21), 'https://private', '<script>', 'a\u202eb', token, null, []])
       assert.equal(await name(previews[0],label),false);
-    assert.equal(await name(previews[0],'白塔'),true);
+    for (const folder of ['x'.repeat(33), 'https://private', '<script>', 'a\u202eb', token, null, []])
+      assert.equal(await name(previews[0],'',{},folder),false);
+    assert.equal(await name(previews[0],'白塔',{},'巷口灯市'),true);
     assert.equal(await name(previews[5],'红桥'),true);
     const labelled=await popup(cards);
     assert.equal(labelled[0].note,'白塔');
@@ -253,18 +304,34 @@ async function run() {
     assert.ok(labelled[5].recent && !labelled[0].recent);
     assert.ok(!/白塔|红桥/.test(JSON.stringify([prefs,state.status,state.lastFocus,bridge.list()])));
     assert.ok(!/https:|private|同名项目/.test(JSON.stringify(state.notes)));
-    assert.equal(await name(previews[5],''),true);
+    assert.equal(labelled[0].workset,'巷口灯市');
+    assert.equal(await name(previews[0],'Stale',{},'Mistake'),false);
+    assert.equal(await pick(previews[0]),false);
+    assert.equal(await name(labelled[5],''),true);
+    assert.equal(await name(labelled[3],'',{},'巷口灯市'),true);
+    const grouped = await popup(cards);
+    assert.equal(grouped[3].workset,'巷口灯市');
+    assert.equal(grouped[3].project,'');
+    assert.equal(grouped[3].type,'pending');
+    assert.equal(grouped[0].type,'group');
+    assert.equal(grouped[0].project,'同名项目');
+    assert.ok(!/巷口灯市/.test(JSON.stringify([prefs,state.status,state.lastFocus,bridge.list()])));
+    assert.equal(await pick(grouped[3]),true);
+    assert.deepEqual(calls.splice(0), [['tab',13],['window',23]]);
+    assert.equal(await name(grouped[3],'',{},''),true);
+    assert.equal((await popup(cards))[3].workset,'');
+    assert.equal(await pick(grouped[3]),false);
     assert.equal((await popup(cards))[5].note,'');
     assert.deepEqual(calls,[]);
     // A group change while the panel is open must not switch to a stale entry.
     tabs[0].groupId = -1;
-    assert.equal(await name(previews[0],'Stale group'),false);
-    assert.equal(await pick(previews[0]),false);
+    assert.equal(await name(labelled[0],'Stale group'),false);
+    assert.equal(await pick(labelled[0]),false);
     assert.deepEqual(calls,[]);
     // A rejected click schedules a rescan. Let it observe each transition
     // separately, including the round trip back to the same name or URL.
     await until(() => state.status?.sources[0][1] !== 'group' && bridge.list()[0]?.project !== '同名项目','Left tab group');
-    assert.ok(!JSON.stringify(state).includes('白塔'));
+    assert.ok(!/白塔|巷口灯市/.test(JSON.stringify(state)));
     tabs[0].groupId = 8;
     chrome.tabGroups.onUpdated.emit();
     await until(() => state.status?.sources[0][1] === 'group' && bridge.list()[0]?.project === '同名项目','Rejoined tab group');
@@ -273,7 +340,7 @@ async function run() {
     const regrouped = (await popup(cards))[0];
     assert.notEqual(regrouped.ticket,previews[0].ticket);
     assert.equal(regrouped.note,'');
-    assert.equal(await name(regrouped,'白塔'),true);
+    assert.equal(await name(regrouped,'白塔',{},'巷口灯市'),true);
     const oldURL = tabs[5].url;
     tabs[5].url = tabs[1].url;
     assert.equal(await name(previews[5],'Stale location'),false);
@@ -304,7 +371,7 @@ async function run() {
     assert.equal(await jump(rows[0]),false);
     assert.deepEqual(calls,[]);
     await until(() => bridge.list()[0]?.jumpId !== rows[0].jumpId, 'New scope needs new key');
-    assert.ok(!JSON.stringify(state).includes('白塔'));
+    assert.ok(!/白塔|巷口灯市/.test(JSON.stringify(state)));
     assert.equal((await popup(cards))[0].note,'');
     assert.equal(await jump(rows[0]),false);
     assert.deepEqual(calls,[]);
@@ -315,7 +382,7 @@ async function run() {
     assert.ok(await project('宅院'));
     await until(() => bridge.list()[1]?.project === '宅院' && waiting(), 'Project restored before restart');
     const beforeRestart = bridge.list()[1], client = state.client;
-    assert.equal(await name((await popup(cards))[1],'Project review'),true);
+    assert.equal(await name((await popup(cards))[1],'Project review',{},'Work across sites'),true);
     vm.runInContext('bridge.stop(); bridge = null',env);
     env = startWorker();
     await until(() => state.status?.count === 6 && waiting(), 'Worker restarted');
@@ -323,6 +390,7 @@ async function run() {
     assert.equal(bridge.list().length,6);
     assert.equal(bridge.list()[1].project,'宅院');
     assert.equal((await popup(cards))[1].note,'Project review');
+    assert.equal((await popup(cards))[1].workset,'Work across sites');
     assert.equal(await jump(beforeRestart),false);
     assert.equal(await pick(previews[2]),false);
     assert.deepEqual(calls,[]);
@@ -334,7 +402,7 @@ async function run() {
     const priorClaude = (await popup(cards)).find(row=>row.source==='claude');
     allow('claude',false);
     assert.equal(await name(priorClaude,'Revive'),false);
-    assert.ok(!JSON.stringify(state).includes('Project review'));
+    assert.ok(!/Project review|Work across sites/.test(JSON.stringify(state)));
     assert.equal(await pick(priorClaude),false);
     assert.equal(await ready(tabs[1]),false);
     assert.equal(await ready(tabs[7]),false);
@@ -370,6 +438,7 @@ async function run() {
     // Close and recreate the exact same URL and tab ID before the next sync.
     // The old click must not follow the replacement into its new window.
     const stale = bridge.list()[2], original = tabs[2];
+    assert.equal(await name((await popup(cards))[2],'',{},'Temporary'),true);
     closeTab(original);
     const replacement = { ...original, active:false, windowId:42 };
     tabs.splice(2,0,replacement);
@@ -379,6 +448,7 @@ async function run() {
     await until(() => bridge.list()[2]?.jumpId !== stale.jumpId && waiting(), 'Replacement gets a fresh binding');
     const current = bridge.list()[2];
     assert.equal(current.link,stale.link);
+    assert.equal((await popup(cards))[2].workset,'');
     assert.equal(await jump(current),true);
     assert.deepEqual(calls.splice(0), [['tab',12],['window',42]]);
 
@@ -439,7 +509,7 @@ async function run() {
     allow('grok',true);
     await until(() => state.status?.count === 1 && waiting(), 'Grok only');
     assert.equal(await jump(last),false);
-    assert.equal(await name((await popup(cards))[0],'Disconnect'),true);
+    assert.equal(await name((await popup(cards))[0],'Disconnect',{},'Local only'),true);
     prefs.enabled = false;
     chrome.storage.onChanged.emit({enabled:{}},'local');
     await vm.runInContext('configured',env);
@@ -447,6 +517,7 @@ async function run() {
     assert.equal(state.client,undefined);
     assert.equal(state.notes,undefined);
     assert.deepEqual(bridge.list(),[]);
+    console.log('PASS workset privacy, exact switch, stale edits, worker recovery, opt-out and close/reuse');
     console.log('PASS Chrome worker + HTTP, five providers, same-name projects, exact tabs, stale scope, restart, extension update, close/reuse and re-pairing');
   } finally {
     prefs.enabled = false;

@@ -47,10 +47,21 @@
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(scope));
       return Array.from(new Uint8Array(digest)).join('-');
     }
+    // Guest chats are valid only for the extension's original-tab action.
+    // Keep route() restricted to chats the app can accept, even in a mixed batch.
+    const guestPath = new RegExp('^/uc/' + uuid + '/?$');
+    function tabRoute(raw) {
+      const saved = route(raw);
+      if (saved || provider(raw) !== 'chatgpt') return saved;
+      const url = new URL(raw);
+      if (url.origin !== 'https://chatgpt.com') return null;
+      const match = guestPath.exec(url.pathname);
+      return match ? { source:'chatgpt', link:url.origin + '/uc/' + match[1], scope:'', guest:true } : null;
+    }
     function chat(tab) {
       if (!tab || tab.incognito || !Number.isInteger(tab.id) || tab.id < 0) return null;
-      const current = route(tab.url);
-      return tab.pendingUrl && !same(current, route(tab.pendingUrl)) ? null : current;
+      const current = tabRoute(tab.url);
+      return tab.pendingUrl && !same(current, tabRoute(tab.pendingUrl)) ? null : current;
     }
     function projectName(raw, token) {
       if (typeof raw !== 'string') return '';
