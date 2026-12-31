@@ -26,7 +26,7 @@ async function run() {
     'chat.deepseek.com/a/chat/s/' + randomUUID(), 'chatgpt.com/c/' + randomUUID()]
     .map(path => 'https://' + path);
   const tabs = links.map((url,i) => ({ id:10+i, windowId:20+i, url, active:false,
-    title:'private title', groupId:i === 0 || i === 5 ? 8 : -1 }));
+    index:i, title:'private title', groupId:i === 0 || i === 5 ? 8 : -1 }));
   tabs[0].url = links[0].replace('/c/', '/g/g-p-abcdef-private/c/') + '?private=1#ignored';
   tabs.push({ id:30, incognito:true, url:links[1] }, { id:31, url:'https://claude.ai/new' });
   const state = {}, prefs = { enabled:true, token }, calls = [];
@@ -222,8 +222,10 @@ async function run() {
     const popup = (m,fields={}) => new Promise(resolve => chrome.runtime.onMessage.emit(m,
       {id:'test',url:chrome.runtime.getURL('options.html'),frameId:0,...fields},resolve));
     const cards = {type:'pet-chat-list'};
+    const preview = {type:'pet-chat-preview'};
     for (const sender of [{id:'other'},{frameId:1},{tab:{incognito:true}},{url:tabs[1].url}]) {
       assert.equal(await popup(cards,sender),false);
+      assert.equal(await popup(preview,sender),false);
     }
     const previews = await popup(cards);
     const name = (row,text,sender,workset='') =>
@@ -232,11 +234,42 @@ async function run() {
     assert.ok(!/https:|private|同名项目/.test(JSON.stringify(state.status)));
     assert.ok(!/https:|private|abcdef-private|binding/.test(JSON.stringify(previews)));
     const pick = row => popup({type:'pet-chat-focus',ticket:row.ticket,editId:row.editId});
+    assert.ok(previews.every(r=>!r.preview));
+    tabs[5].windowId=tabs[0].windowId;
+    tabs[0].index=9;
+    const snapshot=await popup(preview);
+    assert.equal(snapshot.length,6);
+    assert.equal(snapshot[0].ticket,previews[5].ticket);
+    assert.equal(snapshot[1].ticket,previews[0].ticket);
+    assert.ok(snapshot.every(r=>r.preview.caption==='private title'));
+    assert.ok(!/https:|windowId|groupId|binding/.test(JSON.stringify(snapshot)));
+    const selectPreview = row => popup({type:'pet-chat-focus',ticket:row.ticket,editId:row.editId,position:row.preview.position});
+    assert.equal(await selectPreview(snapshot[0]),true);
+    assert.deepEqual(calls.splice(0),[['tab',15],['window',20]]);
+    tabs[0].index=0;
+    tabs[5].windowId=25;
+    assert.equal(await selectPreview(snapshot[1]),false,'Reject moved tabs even if their captions match');
+    assert.deepEqual(calls,[]);
+    assert.ok(!JSON.stringify([state,prefs,bridge.list(),await popup(cards)]).includes('private title'));
+    const blocked = [token,'https://example.org/private','token=private','note\u202e','chatgpt.com/uc/other','a'.repeat(513)];
+    blocked.forEach((s,i)=>{tabs[i].title=s;});
+    assert.ok((await popup(preview)).every(r=>r.preview.caption===''));
+    tabs.slice(0,6).forEach(t=>{t.title='private title';});
+    tabs[0].pendingUrl=links[1];
+    tabs[1].status='loading';
+    tabs[2].incognito=true;
+    tabs[3].discarded=true;
+    assert.equal((await popup(preview)).filter(r=>r.preview).length,2);
+    delete tabs[0].pendingUrl;
+    delete tabs[1].status;
+    delete tabs[2].incognito;
+    delete tabs[3].discarded;
+    console.log('PASS local-only tab titles, original window order, stale slots, private fields and trusted popup');
     // A guest link is local to its tab. Never make it a saved project or
     // let an older desktop bridge reject a batch of otherwise valid chats.
     const routes = require('./hooks/chrome/routes');
     const tempId = randomUUID(), tempLink = 'https://chatgpt.com/uc/' + tempId;
-    const temp = {id:43, windowId:49, groupId:8, url:tempLink + '/?test=private#not-sent'};
+    const temp = {id:43, windowId:49, index:2, title:'PRIVATE-GUEST', groupId:8, url:tempLink + '/?test=private#not-sent'};
     assert.equal(routes.route(tempLink),null);
     assert.equal(routes.chat(temp).guest,true);
     assert.equal(routes.chat(temp).link,tempLink);
@@ -256,6 +289,8 @@ async function run() {
     assert.ok(!pageMessages.some(([id,type])=>id===43 && type==='pet-project-rescan'));
     const guestRow = (await popup(cards)).at(-1);
     assert.equal(guestRow.type,'guest');
+    const withVisitor = await popup(preview);
+    assert.ok(!withVisitor.at(-1).preview && !JSON.stringify(withVisitor).includes('PRIVATE-GUEST'));
     assert.equal(guestRow.project,'');
     assert.match(guestRow.suffix,/^[0-9a-f]{6}$/);
     assert.equal(await name(guestRow,'',{},'客人工作集'),true);

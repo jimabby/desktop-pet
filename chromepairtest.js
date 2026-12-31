@@ -30,7 +30,17 @@ async function test(language) {
   const prefs = {};
   let note = '', workset = '', extra = [], returns = [], filed = [];
   let following = '', toggles = [];
+  let previews = 0, blockPreview, hide, lastClick;
   const chrome = { runtime:{async sendMessage(m){
+    if (m.type==='pet-chat-preview') {
+      previews++;
+      if (blockPreview) await blockPreview;
+      return ['gemini','gemini','gemini','claude','chatgpt'].map((source,i)=>({
+        source,type:i===4?'guest':'none',ticket:'snapshot'+i,suffix:'a35b2'+i,project:'',
+        recent:i===2,note:i===0?'木桥':'',
+        preview:{window:1,position:3+i,caption:i===4?'PRIVATE-GUEST':'灯笼试色'}
+      }));
+    }
     if (m.type==='pet-chat-list') return [{source:'gemini',type:'group',groupKey:'A',suffix:'19abcd',project:'北街',ticket:'example',note,
       workset:workset || following,recent:true,following,automatic:!!following && !workset},...extra];
     if (m.type==='pet-group-follow') {
@@ -49,7 +59,7 @@ async function test(language) {
       workset = m.workset;
       return true;
     }
-    if (m.type==='pet-chat-focus') { returns.push(m.ticket); return true; }
+    if (m.type==='pet-chat-focus') { lastClick=structuredClone(m); returns.push(m.ticket); return true; }
     assert.equal(m.type,'pet-check-sites'); return true;
   }}, i18n:{getUILanguage:() => language}, storage:{
     local:{
@@ -61,6 +71,7 @@ async function test(language) {
     onChanged:{addListener(callback) { changed = callback; }}
   }};
   vm.runInNewContext(read('options.js'),{
+    addEventListener(key,cb) { if (key==='pagehide') hide=cb; },
     document:{ createElement:() => ({click(){ this.onclick(); },setAttribute(k,v){this[k]=v;},append(...children) { this.children = children; }}),
       getElementById:get, documentElement:{}, querySelector:() => form },
     navigator:{language:language.startsWith("zh") ? "en-US" : "zh-CN"}, chrome
@@ -350,6 +361,52 @@ async function test(language) {
   assert.equal(worksets.hidden,true);
   assert.equal(get('worksetNames').children.length,0);
   console.log('PASS manual worksets, exact cross-AI selection, stale single result and cleanup',language);
+  const peek = get('peekTitles');
+  const reveal = value => { peek.checked = value; return peek.onchange(); };
+  const textInList = () => JSON.stringify(get('chatList'));
+  assert.equal(peek.checked,false);
+  assert.equal(previews,0);
+  await reveal(true);
+  assert.ok(textInList().includes('灯笼试色') && !textInList().includes('PRIVATE-GUEST'));
+  assert.equal(chip('duplicate').textContent,ui('同名 3','Same title 3'));
+  chip('duplicate').click();
+  assert.equal(visible().length,3);
+  find('Gemini 灯笼');
+  press();
+  assert.equal(returns.length,3,'Ambiguous title never jumps');
+  find(ui('同名2','same2'));
+  assert.equal(visible().length,1);
+  const shown = visible()[0].children[0];
+  assert.ok(shown['aria-label'].includes('2/3') && shown['aria-label'].includes(ui('标签4','Tab4')));
+  press();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(returns.pop(),'snapshot1');
+  assert.equal(lastClick.position,4);
+  assert.ok(!JSON.stringify([lastClick,prefs]).includes('灯笼试色'));
+  find('木桥');
+  assert.equal(visible().length,1);
+  await reveal(false);
+  assert.equal(q.value,'');
+  assert.ok(!textInList().includes('灯笼试色'));
+  await shown.onclick();
+  assert.equal(returns.length,3);
+  let release;
+  blockPreview = new Promise(resolve=>{ release=resolve; });
+  const late = reveal(true);
+  await reveal(false);
+  release();
+  await late;
+  assert.ok(!textInList().includes('灯笼试色'));
+  await reveal(true);
+  find('灯笼试色');
+  hide();
+  assert.equal(q.value,'');
+  assert.equal(peek.checked,false);
+  assert.equal(get('chatList').children.length,0);
+  get('chats').open=true;
+  await get('chats').ontoggle();
+  assert.ok(!textInList().includes('灯笼试色'));
+  console.log('PASS private title preview, duplicate order, search, exact switch and late preview cleanup',language);
   extra = [];
   await get('chats').ontoggle();
   press();

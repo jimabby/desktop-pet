@@ -26,6 +26,11 @@ small:not([hidden]) { display:block }
 
 #chats { background:#fff; border-radius:12px; border:1px solid #c6dfd1; margin-top:10px }
 #chats summary { cursor:pointer; font-weight:600; padding:9px 12px }
+#previewChoice { display:flex; align-items:center; gap:7px; margin:0 12px; cursor:pointer }
+#peekTitles { margin:0; width:16px; height:16px; accent-color:#175b47 }
+#peekHint { margin:3px 12px 8px }
+#chatList .preview { grid-column:1/-1; font-size:13px; color:var(--accent); font-style:normal; overflow-wrap:anywhere; unicode-bidi:isolate }
+#chatList .duplicate { background:#fff; padding:1px 5px; border-radius:5px }
 #finder { padding:0 12px 4px }
 #worksetFilter { margin:6px 0 0; padding:6px 8px; background:#eef6f0; font-size:13px }
 #resumeWorkset { width:100%; margin-top:6px; padding:6px 8px; text-align:left; font-size:12px; overflow-wrap:anywhere }

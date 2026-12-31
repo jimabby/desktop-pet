@@ -467,6 +467,10 @@ supported destination. Don't include credentials in URLs. The default
 
 桌宠识别 ChatGPT、Claude、Grok、Gemini、DeepSeek 的已保存对话。把不同网站的几个标签放进同一个命名标签组，就能按组名筛选。没有组名时，只尝试识别页面明确标出的项目或 ChatGPT 项目路径的短编号。无法识别时显示「仅对话」。短编号只帮助区分会话。点「回原标签」，扩展会检查标签页和对话地址是否仍然匹配。失效时请刷新任务列表。扩展面板显示各站的识别数和最近一次切回结果。
 
+**区分同名对话。** 扩展 1.6.0 默认隐藏标签标题。展开「查看项目并切回对话」，勾选「仅本次显示本机标签标题」。同一 AI 有多条同名对话时，按当前窗口和标签顺序编号。可搜标题里的词、备注或「同名2」。只剩一条时按回车，或点对应卡片。标签位置发生变化时，重新检查后再选。切回始终核对原标签和对话地址。
+
+标题可能含有私密内容，请在合适的环境中开启。仅在当前列表临时显示可用的已保存对话标题，最多 84 个字符，不读取对话正文。跳过访客对话、无痕窗口、正在加载的页面和部分可能含网址或凭据的标题。取消勾选、收起列表或切到其他标签后，标题和搜索词会清除。扩展不会保存标题、写入日志、将其发给桌宠、网页或其他服务，也不会用标题认定项目。
+
 同一个标签组里有几段对话时，点每行右边的「归类」，给它起个短名，例如「地图草稿」和「人物对白」。清空后保存即可删除。「上次切回」标出最近一次成功切换的标签。备注只在本次浏览器会话的扩展里显示，关闭弹窗后仍可用。关闭原标签、切换对话或项目、暂停该站点、断开配对或重启浏览器都会清除相应备注。备注不会发给桌宠或 AI 网站。
 
 **访客对话默认只在扩展显示。** ChatGPT 访客对话有独立的 `chatgpt.com/uc/<uuid>` 地址时，可在扩展中添加备注、归类或切回。登录页、新对话页和无独立地址的聊天不会生成卡片。
@@ -498,6 +502,10 @@ When paired, Chrome sends the saved conversation URL without query or fragment, 
 Use a provider chip, **Last switch** or **Labeled** to filter the open cards. Counts follow the search terms. Escape clears both the search and filter. These filters do not change site access or hide tasks in the desktop app.
 
 Search the open list by project, AI name, label or chat suffix. Combine words like “Gemini Map” to narrow the list. Press Enter when one conversation matches, or click a card when several do. Searches stay in the open panel and disappear when you close the list.
+
+**Tell identical chat titles apart.** In extension 1.6.0, titles are hidden by default. Expand **View projects and return to a chat** and enable **Show local tab titles this time**. Chats with the same title on one provider are numbered in window and tab order. Search by a title word, a label or `same2`. Click a card, or press Enter for a single match. Check again if tabs have moved. Returning still verifies the original tab and chat address.
+
+Titles can contain sensitive information. Preview only where it is safe to show them. The extension displays up to 84 characters of eligible saved tab titles. It skips guest chats, incognito tabs, loading pages and some titles that look like links or credentials. It does not read messages or infer a project from a title. Turning off preview, closing the list or switching tabs clears the preview and search. The extension never stores titles, logs them or sends them to the desktop app, a web page or a remote service.
 
 For several chats in one group, choose **Organize** beside each chat to add a short name such as “Map draft” or “Dialogue”. Save a blank label to clear it. **Last switch** marks the most recent successful return. Labels stay in the extension for the browser session, including when the popup closes. Closing a tab, changing its conversation or project, pausing the site, disconnecting, or restarting the browser clears the corresponding labels. The extension never sends them to the pet or AI sites.
 

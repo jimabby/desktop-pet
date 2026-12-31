@@ -13,6 +13,19 @@ let bridge;
 // displaying it. Don't store another copy of the chat URL or group title.
 const noteTag = row => PetChats.scopeTag(JSON.stringify([row.link,row.scope,row.groupId,row.project]));
 
+// Called only by the temporary preview in the extension popup. Omit URLs,
+// control characters, pairing credentials and overlong input. A title is
+// display text only. It is never used to infer a project or a destination.
+function previewTitle(value, token) {
+  if (typeof value !== 'string' || value.length > 512 || (token && value.includes(token))) return '';
+  const text = value.normalize('NFKC').replace(/\s+/g,' ').trim();
+  if (/[\p{Cc}\p{Cf}]/u.test(text) || /(?:[a-z]+:\/\/|mailto:|data:|javascript:|www\.|[\w.-]+\.[a-z]{2,}\/|\S+@\S+\.\S+)/i.test(text) ||
+      /(?:\b(?:token|password|secret|api[_-]?key)\s*[:=]|\bbearer\s+|[a-z0-9_-]{32,})/i.test(text) ||
+      (token && text.includes(token))) return '';
+  const chars = Array.from(text);
+  return chars.length > 84 ? chars.slice(0,83).join('') + '…' : text;
+}
+
 // Never expose the token to the scripts that identify a project's name.
 let configured = local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 
@@ -427,6 +440,28 @@ class Bridge {
     });
   }
 
+  // Request scoped, trusted options page only. Never attach previews to
+  // this.sent, to the status report, to storage or to the desktop bridge.
+  async previewCards() {
+    const allowed = this.allowed;
+    const tabs = this.urls.length ? await chrome.tabs.query({url:this.urls}) : [];
+    if (bridge !== this || allowed !== this.allowed) return false;
+    const cards = this.cards();
+    const byTicket = new Map(cards.map(c => [c.ticket,c]));
+    const windows = new Map();
+    for (const tab of tabs) {
+      const row = this.sent.get(tab.id);
+      if (!row || row.guest || tab.incognito || tab.discarded || tab.pendingUrl || tab.status === 'loading' ||
+          !this.allowed.has(row.source) || row.groupId !== tab.groupId || !same(row,chat(tab)) ||
+          !Number.isSafeInteger(tab.index) || tab.index < 0 || !Number.isSafeInteger(tab.windowId)) continue;
+      if (!windows.has(tab.windowId)) windows.set(tab.windowId,windows.size + 1);
+      byTicket.get(row.ticket).preview = {caption:previewTitle(tab.title,this.token),
+        window:windows.get(tab.windowId), position:tab.index + 1};
+    }
+    return cards.sort((a,b) => ((a.preview?.window || Infinity) - (b.preview?.window || Infinity)) ||
+      ((a.preview?.position || 0) - (b.preview?.position || 0)));
+  }
+
   // One explicit snapshot, one write. Do not pick up newly arrived chats,
   // replace an assigned workset, or infer membership from matching names.
   async fileGroup({members,workset}, action = 'file') {
@@ -535,22 +570,24 @@ class Bridge {
     return false;
   }
 
-  async verifyCard(tab,original,current) {
+  async verifyCard(tab,original,current,position) {
     const target = await chrome.tabs.get(tab);
+    if (position !== undefined && (original.guest || target.index + 1 !== position)) return false;
     if (!current() || !same(original,chat(target)) || target.groupId !== original.groupId) return false;
     const group = !original.guest && target.groupId >= 0
       ? projectName((await chrome.tabGroups.get(target.groupId)).title, this.token) : '';
     if (!current() || !!group !== (original.type === 'group') ||
         (group || this.names[tab]?.project || '') !== original.project) return false;
     const fresh = await chrome.tabs.get(tab);
-    return current() && fresh.groupId === original.groupId && same(original,chat(fresh));
+    return current() && fresh.groupId === original.groupId && same(original,chat(fresh)) &&
+      (position === undefined || (fresh.windowId === target.windowId && fresh.index + 1 === position));
   }
 
-  async returnToCard(ticket, editId = '') {
+  async returnToCard(ticket, editId = '', position) {
     if (typeof ticket !== 'string') return false;
     for (const [tab,row] of this.sent) {
       if (row.ticket !== ticket) continue;
-      const ok = await this.focus({tab, link:row.link, binding:row.binding, ticket, editId});
+      const ok = await this.focus({tab, link:row.link, binding:row.binding, ticket, editId, position});
       if (bridge === this && this.allowed.has(row.source)) {
         await session.set({lastFocus:{source:row.source,ok,at:Date.now()}});
         if (!ok) this.refresh(0);
@@ -572,7 +609,7 @@ class Bridge {
     if (guest ? !original.guest || link !== undefined : original.link !== link || (original.guest && !command.ticket)) return false;
     try {
       // The desktop and popup both reject intervening group/project changes.
-      if (!await this.verifyCard(tab,original,current) || !current()) return false;
+      if (!await this.verifyCard(tab,original,current,command.position) || !current()) return false;
       // Never navigate, open a new URL, submit input or match by tab title.
       const active = await chrome.tabs.update(tab, { active: true });
       if (!current() || active.groupId !== original.groupId || !same(original, chat(active)) || active.id !== tab) return false;
@@ -661,15 +698,16 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
 });
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
-  if (['pet-chat-list','pet-chat-focus','pet-chat-note','pet-group-workset','pet-group-follow'].includes(message?.type)) {
+  if (['pet-chat-list','pet-chat-preview','pet-chat-focus','pet-chat-note','pet-group-workset','pet-group-follow'].includes(message?.type)) {
     configured.then(() => {
       if (!bridge || sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('options.html') ||
           sender.tab?.incognito || (sender.frameId != null && sender.frameId !== 0)) return false;
+      if (message.type === 'pet-chat-preview') return bridge.previewCards();
       if (message.type === 'pet-chat-note') return bridge.setNote(message);
       if (message.type === 'pet-group-workset') return bridge.fileGroup(message);
       if (message.type === 'pet-group-follow')
         return typeof message.follow === 'boolean' && bridge.fileGroup(message,message.follow ? 'follow' : 'stop');
-      return message.type === 'pet-chat-list' ? bridge.cards() : bridge.returnToCard(message.ticket,message.editId);
+      return message.type === 'pet-chat-list' ? bridge.cards() : bridge.returnToCard(message.ticket,message.editId,message.position);
     }).then(reply, () => reply(false));
     return true;
   }
