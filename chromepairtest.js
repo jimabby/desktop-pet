@@ -28,9 +28,13 @@ async function test(language) {
   const get = id => fields.get(id);
   const actions = [];
   const prefs = {};
-  let note = '', workset = '', extra = [], returns = [];
+  let note = '', workset = '', extra = [], returns = [], filed = [];
   const chrome = { runtime:{async sendMessage(m){
-    if (m.type==='pet-chat-list') return [{source:'gemini',type:'group',suffix:'19abcd',project:'北街',ticket:'example',note,workset,recent:true},...extra];
+    if (m.type==='pet-chat-list') return [{source:'gemini',type:'group',groupKey:'A',suffix:'19abcd',project:'北街',ticket:'example',note,workset,recent:true},...extra];
+    if (m.type==='pet-group-workset') {
+      filed.push(structuredClone(m));
+      return m.workset === '旧工作集' ? 2 : false;
+    }
     if (m.type==='pet-chat-note') {
       assert.equal(m.ticket,'example');
       if (m.text === '<bad>') return false;
@@ -98,6 +102,8 @@ async function test(language) {
   assert.equal(get('pending').hidden,true);
   assert.equal(get('geminiState').textContent,ui('仅对话 1','chat only 1'));
   assert.ok(get('status').textContent.includes(ui('1 个对话','1 chat,')));
+  changed({status:{newValue:{count:3,named:3,sources:[['chatgpt','group'],['gemini','group'],['claude','auto']]}}},'session');
+  assert.ok(get('status').textContent.includes(ui('2 个来自标签组，1 个来自网页项目','2 from groups, 1 from page projects')));
   assert.ok(providers.every(site => get(site).checked));
   assert.equal(get('sites').disabled,false);
   assert.equal(get('chatList').children.length,0);
@@ -124,6 +130,41 @@ async function test(language) {
   assert.equal(pair()[0].children[0].textContent,'「白塔」 北街');
   assert.ok(!JSON.stringify(prefs).includes('白塔'));
   assert.deepEqual(returns,['example']);
+  extra = [
+    {source:'grok',type:'group',groupKey:'A',ticket:'same',project:'北街',suffix:'bbbbba'},
+    {source:'claude',type:'group',groupKey:'A',ticket:'kept',project:'北街',suffix:'bbbbbb',workset:'旧工作集'},
+    {source:'gemini',type:'group',groupKey:'B',ticket:'other',project:'北街',suffix:'bbbbbc'},
+    {source:'chatgpt',type:'guest',ticket:'guest',project:'',suffix:'bbbbbd'}
+  ];
+  await get('chats').ontoggle();
+  pair()[1].onclick();
+  const batch = get('fileAll');
+  assert.equal(get('fileGroup').hidden,false);
+  assert.match(batch.textContent,/2.*北街/);
+  const apply = batch.onclick;
+  get('note').value = '未保存';
+  get('note').oninput();
+  assert.equal(batch.disabled,true);
+  await apply();
+  assert.equal(filed.length,0);
+  get('note').value = note;
+  get('note').oninput();
+  await apply();
+  assert.equal(filed[0].workset,'北街');
+  assert.ok(get('chatHint').textContent.includes(ui('未完成','Could not file')));
+  get('workset').value = '旧工作集';
+  get('workset').oninput();
+  assert.match(batch.textContent,/2.*旧工作集/);
+  await apply();
+  assert.deepEqual(filed[1].members.map(m=>m.ticket),['example','same','kept']);
+  assert.equal(filed[1].workset,'旧工作集');
+  assert.equal(get('fileGroup').hidden,true);
+  assert.equal(batch.textContent,'');
+  assert.equal(get('fileScope').textContent,'');
+  await apply();
+  assert.equal(filed.length,2);
+  assert.equal(returns.length,1);
+  console.log('PASS group workset picker, preview, keep labels, same-name groups and stale editor',language);
   extra = providers.map((source,i) => ({source,type:'auto',suffix:'11de0'+i,project:'北街',ticket:'peer'+i,note:i===1?'白塔':'红桥'}));
   await get('chats').ontoggle();
   const q = get('findChat'), find = text => { q.value = text; q.oninput(); };

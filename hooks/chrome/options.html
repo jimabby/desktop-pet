@@ -32,6 +32,10 @@
         <small id="notePrivacy">备注最多 20 字。工作集最多 32 字，可选已有名称。仅保留在本次浏览器会话的扩展中，留空保存可清除。</small>
         <button type="button" id="saveNote">保存</button>
         <button type="button" id="cancelNote">取消</button>
+        <div id="fileGroup" hidden>
+          <small id="fileScope"></small>
+          <button type="button" id="fileAll" aria-describedby="fileScope"></button>
+        </div>
       </div>
       <small id="chatHint" role="status"></small>
     </details>
@@ -47,7 +51,7 @@
       <small id="sitesHint">取消勾选即可停止该站点的项目识别，移除对应任务卡。保留原标签页。</small>
       <small id="sitesError" role="alert"></small>
     </fieldset>
-    <small id="landing" hidden>网站已打开，但链接还不能定位具体对话。请打开有独立网址的对话。首页和登录页不会生成任务卡。</small>
+    <small id="landing" hidden>「已打开」只表示检测到站点。首页和登录页无法验证项目或回跳。请打开有独立网址的对话。</small>
     <small id="pending" hidden>网页尚未确认项目。可重新检查，或给对话所在的 Chrome 标签组命名。刷新页面可能丢失匿名对话。</small>
     <button type="button" id="check" hidden>重新检查对话和项目</button>
     <small id="checkResult" role="status"></small>

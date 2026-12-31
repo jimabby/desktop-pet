@@ -31,7 +31,7 @@ async function run() {
   tabs.push({ id:30, incognito:true, url:links[1] }, { id:31, url:'https://claude.ai/new' });
   const state = {}, prefs = { enabled:true, token }, calls = [];
   const find = id => tabs.find(tab => tab.id === id);
-  let unavailable = false;
+  let unavailable = false, groupTitle = '同名项目';
   const pageMessages = [];
   const receivers = new Map();
   const chrome = {
@@ -70,7 +70,7 @@ async function run() {
     },
     tabGroups:{
       onUpdated:event(), onRemoved:event(),
-      async get(id) { assert.equal(id,8); return { title:'同名项目' }; }
+      async get(id) { assert.ok(id===8 || id===9); return { title:groupTitle }; }
     },
     windows:{ async update(id, change) {
       assert.deepEqual({ ...change }, { focused:true });
@@ -311,6 +311,59 @@ async function run() {
     assert.deepEqual(bridge.list().map(e=>e.link),links);
     offer(false);
     console.log('PASS ChatGPT /uc/ guest, default private, opt-in desktop return, revocation, discard, stale navigation and mixed batch');
+    // Two distinct named groups. Include a guest and a sign-in page, and
+    // keep a pre-existing label and workset on different saved cards.
+    const peers = [0,1,2].map(i=>({id:60+i,windowId:70,groupId:9,url:links[i]}));
+    const demo = [...peers,{id:63,windowId:70,groupId:9,url:tempLink},
+      {id:64,windowId:70,groupId:9,url:'https://claude.ai/new'}];
+    tabs.push(...demo);
+    chrome.tabs.onCreated.emit(peers[0]);
+    await until(()=>state.status?.count===10 && bridge.list().length===9,'Second named group');
+    const groupCards = async () => (await popup(cards)).slice(6,9);
+    const file = (rows,workset='旧工作集',sender={}) => popup({type:'pet-group-workset',workset,
+      members:rows.map(({ticket,editId})=>({ticket,editId}))},sender);
+    const before = await groupCards();
+    assert.equal(before[0].project,previews[0].project);
+    assert.notEqual(before[0].groupKey,previews[0].groupKey);
+    assert.equal(before[0].groupKey,before[2].groupKey);
+    assert.equal((await popup(cards)).at(-1).groupKey,undefined);
+    assert.equal(await name(before[0],'木桥'),true);
+    assert.equal(await name(before[2],'',{},'保留不动'),true);
+    assert.equal(await file(before),false,'Old edit IDs');
+    const latest = await groupCards();
+    for (const members of [latest.slice(0,2),[...latest,previews[0]],[latest[0],latest[0],latest[2]]])
+      assert.equal(await file(members),false);
+    assert.equal(await file(latest,'旧工作集',{url:tabs[2].url}),false);
+    assert.equal(await file(latest,'bad/label'),false);
+    peers[0].pendingUrl = links[1];
+    assert.equal(await file(latest),false);
+    delete peers[0].pendingUrl;
+    groupTitle = '改名';
+    assert.equal(await file(latest),false);
+    groupTitle = '同名项目';
+    assert.deepEqual((await groupCards()).map(r=>r.workset).join(','),',,保留不动');
+    assert.equal(await file(latest),2);
+    assert.equal(await file(latest),false);
+    const after = await popup(cards);
+    assert.equal(after[6].note,'木桥');
+    assert.equal(after[6].workset,'旧工作集');
+    assert.equal(after[7].workset,'旧工作集');
+    assert.equal(after[8].workset,'保留不动');
+    assert.equal(after[9].workset,'');
+    assert.equal(after[0].workset,'');
+    assert.ok(!/旧工作集|保留不动|木桥/.test(JSON.stringify([prefs,state.status,bridge.list()])));
+    assert.equal(await pick(latest[0]),false);
+    const oldPeer = bridge.list()[6];
+    peers[0].groupId = 8;
+    assert.equal(await jump(oldPeer),false,'Direct desktop click must recheck group ID, even for an identical title');
+    assert.deepEqual(calls,[]);
+    chrome.tabs.onUpdated.emit(peers[0].id,{groupId:8},peers[0]);
+    await until(()=>bridge.list()[6]?.jumpId!==oldPeer.jumpId,'Same name move rotates desktop binding');
+    assert.equal(await jump(oldPeer),false);
+    for (const tab of demo) closeTab(tab);
+    await until(()=>state.status?.count===6 && bridge.list().length===6,'Group closed');
+    assert.ok(!JSON.stringify(state).includes('旧工作集'));
+    console.log('PASS group worksets, checked membership, private labels, guest exclusion and same-name desktop move');
     assert.equal(await popup({type:'pet-chat-focus',link:tabs[0].url,tab:10}),false);
     for (const [i,card] of previews.entries()) {
       assert.equal(card.suffix,links[i].slice(-6));

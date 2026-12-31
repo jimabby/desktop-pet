@@ -14,7 +14,7 @@ if (!zh) {
     saveNote: 'Save', cancelNote: 'Cancel',
     sitesHint: 'Uncheck a site to stop project detection and remove its task cards. Your tabs stay open.',
     pending: 'A page has not confirmed its project. Check again or name the Chrome tab group. Reloading may lose an anonymous chat.',
-    landing: 'Site open, but the link does not identify a chat. Open a conversation with its own URL. Home and sign-in pages do not create task cards.',
+    landing: 'Open means only the site was detected. Home and sign-in pages cannot verify projects or returns. Open a conversation with its own URL.',
     check: 'Check chats and projects again',
     intro: 'Give a Chrome tab group the name of your project. Desktop Pet uses that name first, then an explicit project label from the site. Choose Organize to group chats across AIs in a workset visible only in this extension.',
     hint: 'Copy the local port and token from Desktop Pet settings under Advanced.',
@@ -47,11 +47,15 @@ let listRequest = 0;
 const editor = el('noteEditor'), note = el('note'), workset = el('workset');
 const worksets = el('worksetFilter'), suggestions = el('worksetNames');
 const resume = el('resumeWorkset');
+const batch = el('fileGroup'), fileAll = el('fileAll'), fileScope = el('fileScope');
 if (!zh) worksets.setAttribute('aria-label','Filter by workset');
 function closeEditor() {
   editor.hidden = true;
   note.value = '';
   workset.value = '';
+  note.oninput = workset.oninput = fileAll.onclick = null;
+  batch.hidden = true;
+  fileScope.textContent = fileAll.textContent = '';
   el('noteLabel').textContent = '';
   el('saveNote').onclick = null;
   el('saveNote').disabled = false;
@@ -63,7 +67,50 @@ note.onkeydown = workset.onkeydown = event => {
   if (event.key === 'Enter' && event.target !== workset) el('saveNote').click();
   if (event.key === 'Escape') el('cancelNote').click();
 };
-function editNote(row, request) {
+function offerGroup(row, cards, request, save) {
+  if (!row.groupKey || row.type !== 'group') return;
+  const rows = cards.filter(c => c.type === 'group' && c.groupKey === row.groupKey);
+  const count = rows.filter(r => !r.workset).length;
+  if (rows.length < 2 || !count) return;
+  const members = rows.map(({ticket,editId}) => ({ticket,editId}));
+  const target = () => workset.value.trim() || row.project;
+  batch.hidden = false;
+  fileScope.textContent = label('整个标签组「' + row.project + '」含筛选外对话。保留备注和已有工作集，跳过访客。',
+    'Whole tab group “' + row.project + '”, including filtered chats. Keep labels and existing worksets. Skip guests.');
+  const update = () => {
+    const dirty = note.value.trim() !== (row.note || '');
+    const name = target();
+    fileAll.disabled = save.disabled || dirty || name.length > 32;
+    fileAll.textContent = dirty ? label('请先保存备注','Save your label first') :
+      name.length > 32 ? label('请填写更短的工作集名','Enter a shorter workset name') :
+      label('将 ' + count + ' 个未归类对话加入「' + name + '」',
+        'Add ' + count + ' unassigned ' + (count === 1 ? 'chat' : 'chats') + ' to “' + name + '”');
+  };
+  note.oninput = workset.oninput = update;
+  update();
+  fileAll.onclick = async function apply() {
+    if (request !== listRequest || fileAll.onclick !== apply || !chats.open || chats.hidden ||
+        editor.hidden || save.disabled || rows.some(r => !el(r.source).checked)) return;
+    update();
+    if (fileAll.disabled) return;
+    const name = target();
+    fileAll.disabled = save.disabled = true;
+    let added = false;
+    try {
+      added = await chrome.runtime.sendMessage({type:'pet-group-workset',members,workset:name});
+    } catch {}
+    if (request !== listRequest || fileAll.onclick !== apply) return;
+    if (added !== count) {
+      save.disabled = false;
+      update();
+      hint.textContent = label('未完成归类，请检查标签组和工作集名后重试。','Could not file the group. Check the tabs and workset name.');
+      return;
+    }
+    await renderChats();
+    if (request + 1 === listRequest) hint.textContent = label('已加入工作集「' + name + '」。','Added to “' + name + '”.');
+  };
+}
+function editNote(row, request, cards) {
   if (request !== listRequest || !chats.open || chats.hidden || !el(row.source).checked) return;
   closeEditor();
   hint.textContent = '';
@@ -90,6 +137,7 @@ function editNote(row, request) {
     if (request + 1 === listRequest)
       hint.textContent = text || assigned ? label('已保存到本次会话。','Saved for this session.') : label('已清除归类和备注。','Workset and label cleared.');
   };
+  offerGroup(row,cards,request,save);
   note.focus();
   note.select();
 }
@@ -308,7 +356,7 @@ async function renderChats() {
     edit.type = 'button';
     edit.textContent = row.note || row.workset ? label('修改','Edit') : label('归类','Organize');
     edit.setAttribute('aria-label', edit.textContent + ' ' + names[row.source] + ' #' + row.suffix);
-    edit.onclick = () => { if (!item.hidden) editNote(row,request); };
+    edit.onclick = () => { if (!item.hidden) editNote(row,request,cards); };
     const item = document.createElement('div');
     item.setAttribute('data-site',row.source);
     button.setAttribute('aria-label',project.textContent + ' · ' + detail.textContent + (manual.textContent ? ' · ' + manual.textContent : '') + ' · ' + action.textContent);
@@ -336,8 +384,12 @@ function status(state) {
     if (!sites.some(site => el(site).checked)) text = label('所有站点已暂停', 'All sites paused');
     else if (state.error) text = label('未连上桌宠，请检查桌宠、端口和令牌。', 'Check that Desktop Pet is running and the port and token match.');
     else if (!state.count) text = label('已连接桌宠，请打开有独立网址的 AI 对话。', 'Connected. Open an AI chat with its own link.');
-    else text = label('已连接 · ' + state.count + ' 个对话，' + state.named + ' 个有项目名',
-      'Connected · ' + state.count + (state.count === 1 ? ' chat, ' : ' chats, ') + state.named + ' with a project');
+    else {
+      const total = type => state.sources?.filter(([,kind]) => type === kind).length || 0;
+      text = label('已连接 · ' + state.count + ' 个对话，' + total('group') + ' 个来自标签组，' + total('auto') + ' 个来自网页项目',
+        'Connected · ' + state.count + (state.count === 1 ? ' chat, ' : ' chats, ') +
+        total('group') + ' from groups, ' + total('auto') + ' from page projects');
+    }
   }
   chats.hidden = !enabled || !state?.count || !!state.error;
   if (chats.hidden) chats.open = false;

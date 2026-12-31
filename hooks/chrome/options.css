@@ -52,6 +52,10 @@ small:not([hidden]) { display:block }
 #chatList span { grid-row:1; grid-column:2; color:var(--accent); font-size:12px }
 #noteEditor { padding:0 12px }
 #noteEditor small { margin:4px 0 }
+#fileGroup { margin-top:8px; border-top:1px solid #d8efe1; padding-top:3px }
+#fileScope { overflow-wrap:anywhere }
+#fileAll { background:#e5f3ed; color:#175b47; width:100%; overflow-wrap:anywhere; font-size:13px }
+#fileAll:disabled { opacity:0.65; cursor:default }
 #chatHint { margin:4px 12px 8px }
 #sites { margin:14px 0 8px; padding:0 12px 10px; border:1px solid #c6dfd1; border-radius:12px; background:white }
 #sites legend { font-weight:600; padding:0 6px }

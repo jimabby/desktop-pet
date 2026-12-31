@@ -475,6 +475,10 @@ supported destination. Don't include credentials in URLs. The default
 
 **把不同 AI 的对话放进同一工作集。** 展开「查看项目并切回对话」，在两段有独立网址的对话旁分别点「归类」。给它们填写同一个工作集名，例如「南墙灯市」。第二次可直接选择已有名称。选中该工作集后，再按 AI 或关键词筛选。工作集按完整名称匹配，输入框则可模糊搜索。即使网页没有提供项目名也能使用。若列表刷新后只剩另一个匹配项，请点选确认。 上次切回的对话属于跨 AI 工作集时，点「继续上个工作集」可查看该组仍然打开的对话，再选择要切回的标签。
 
+**把整个 Chrome 标签组加入工作集。** 在扩展 1.4.0 中，打开同一命名标签组里的两个或更多已保存对话，点「归类」或「修改」。可直接点「将…个未归类对话加入…」，也可以先在工作集输入框选择已有名称。留空时，整组按钮默认使用标签组名。请先保存修改过的备注。
+
+整组操作包含该组内本次搜索没有显示的对话。已归类的对话和已有备注会保留，跳过访客、登录页和暂停的站点。标签组同名也不会串组。若成员、组名或备注发生变化，请重新检查后再试。面板分别列出来自 Chrome 标签组和网页项目的对话数。站点已打开并不代表已识别到项目或通过回跳测试。
+
 工作集只保存在本次浏览器会话的扩展里，清除规则和备注相同。「修改」时可以单独清空任一栏。工作集不会更改 Chrome 标签组、站点项目、自动识别计数或桌宠任务卡。
 
 ### Original Chrome tabs
@@ -498,6 +502,10 @@ For several chats in one group, choose **Organize** beside each chat to add a sh
 After pairing extension 1.3.0, enable **Show ChatGPT guest cards in Desktop Pet**. Once the status reads **Guest · paired**, match the six random characters in the desktop panel and extension to return to the same open tab. The extension sends only the guest tab number and a random identifier to the local app. Guest URLs, page titles, messages and labels stay private. Guest chats do not contribute to project counts. With an older app, return from the extension. A changed conversation or a closed or discarded tab invalidates the card. Turn the option off to withdraw guest cards. Disconnecting also clears the option.
 
 **Group chats across AIs.** In “View projects and return to a chat”, choose **Organize** on each chat and give them the same workset name. You can reuse a name from the suggestions. Any open conversation with a supported chat link can join, even if the site has no project label. Pick a workset for an exact match, then filter by AI or search by keyword. If a refresh leaves a different chat as the only match, select it to confirm. If the last chat you switched to belongs to a workset spanning multiple providers, select **Resume workset** to see the open chats in that workset. Choose one to switch tabs.
+
+**File a whole Chrome tab group.** In extension 1.4.0, open at least two saved chats in one named tab group, then choose **Organize** or **Edit**. Select **Add … unassigned chats** to use the group name, or first pick an existing name in the workset field. Save any label edit before filing the group.
+
+The group action includes chats hidden by the current search. It preserves labels and existing worksets and skips guests, sign-in pages and paused sites. Two identically named groups remain distinct. Check the list again if membership, names or labels change. The popup counts chats in tab groups separately from page projects. Detecting an open site alone cannot verify its projects or a return to a chat.
 
 Worksets follow the same session and cleanup rules as labels. Choose **Edit** to clear either field independently. Worksets stay in the extension and leave Chrome tab groups, page projects, detection counts and desktop cards unchanged.
 

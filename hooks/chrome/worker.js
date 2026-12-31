@@ -284,6 +284,12 @@ class Bridge {
         // A display action expires when its tab or project changes, even
         // when the number of chats from this provider stays the same.
         const previous = this.sent.get(tab.id);
+        // Two Chrome groups can have the same name. Invalidate desktop
+        // buttons on moves too, even when the canonical URL is unchanged.
+        if (!identity.guest && previous && (previous.groupId !== tab.groupId ||
+            previous.project !== project || (previous.type === 'group') !== !!group)) {
+          identity.binding = crypto.randomUUID();
+        }
         identity.groupId = tab.groupId;
         identity.project = project;
         identity.ticket = previous?.binding === identity.binding && previous.groupId === tab.groupId &&
@@ -359,11 +365,69 @@ class Bridge {
   // Opt-in popup view. Never send URLs, raw tab IDs or page text. Group
   // titles and random tickets live in this worker, not in the status report.
   cards() {
-    return [...this.sent].map(([id,{source, link, ticket, project, type, binding}]) => ({
+    // Reuse a live ticket as an opaque marker for a single named group.
+    // Never send a raw Chrome group ID or associate guests by tab group.
+    const groups = new Map();
+    for (const row of this.sent.values()) if (row.type === 'group' && !groups.has(row.groupId))
+      groups.set(row.groupId,row.ticket);
+    return [...this.sent].map(([id,{source, link, ticket, project, type, binding, groupId}]) => ({
+      ...(type === 'group' && { groupKey:groups.get(groupId) }),
       source, suffix:type === 'guest' ? binding.slice(0,6) : link.slice(-6), ticket, type, project:type === 'pending' ? '' : project,
       note:this.notes[id]?.label || '', workset:this.notes[id]?.workset || '',
       editId:this.notes[id]?.editId || '', recent:this.lastTicket === ticket
     }));
+  }
+
+  // One explicit snapshot, one write. Do not pick up newly arrived chats,
+  // replace an assigned workset, or infer membership from matching names.
+  async fileGroup({members,workset}) {
+    if (!Array.isArray(members) || members.length < 2 || members.length > 128 ||
+        typeof workset !== 'string' || workset.length > 32) return false;
+    const folder = projectName(workset,this.token);
+    if (!folder) return false;
+    const expected = new Map(members.map(m => [m.ticket,m.editId]));
+    if (expected.size !== members.length) return false;
+    const anchor = [...this.sent.values()].find(r => expected.has(r.ticket));
+    if (anchor?.type !== 'group' || !(anchor.groupId >= 0)) return false;
+    const group = [...this.sent].filter(([,r]) => r.type === 'group' && r.groupId === anchor.groupId);
+    const revision = this.revision;
+    const current = () => bridge === this && revision === this.revision && group.length === members.length &&
+      group.every(([id,r]) => r.project === anchor.project && this.allowed.has(r.source) &&
+        this.sent.get(id)?.ticket === r.ticket && expected.get(r.ticket) === (this.notes[id]?.editId || ''));
+    if (!current()) return false;
+    const pending = group.filter(([id]) => !this.notes[id]?.workset);
+    if (!pending.length) return false;
+    const tags = await Promise.all(pending.map(([,r]) => noteTag(r)));
+    if (!current()) return false;
+    const [meta,tabs] = await Promise.all([chrome.tabGroups.get(anchor.groupId),
+      chrome.tabs.query({groupId:anchor.groupId,url:this.urls})]);
+    if (!current() || projectName(meta.title,this.token) !== anchor.project) return false;
+    let count = 0;
+    for (const tab of tabs) {
+      if (tab.groupId !== anchor.groupId || !this.allows(tab.url)) continue;
+      const actual = chat(tab);
+      if (!actual || actual.guest) continue;
+      const old = this.sent.get(tab.id);
+      if (old?.groupId !== anchor.groupId || !same(old,actual) || !expected.has(old.ticket)) return false;
+      count++;
+    }
+    if (count !== group.length) return false;
+    const edits = pending.map(([id,row],i) => {
+      const previous = this.notes[id];
+      const note = {source:row.source,label:previous?.label || '',workset:folder,tag:tags[i],editId:crypto.randomUUID()};
+      this.notes[id] = note;
+      return {id,note,previous};
+    });
+    try {
+      await this.saveNotes();
+      return bridge === this && edits.every(({id,note}) => this.notes[id] === note) && edits.length;
+    } catch {
+      for (const {id,note,previous} of edits) if (this.notes[id] === note) {
+        if (previous) this.notes[id] = previous;
+        else delete this.notes[id];
+      }
+      return false;
+    }
   }
 
   // Keep manual worksets separate from page reports, tab groups and desktop
@@ -403,7 +467,8 @@ class Bridge {
     if (!current() || !same(original,chat(target)) || target.groupId !== original.groupId) return false;
     const group = !original.guest && target.groupId >= 0
       ? projectName((await chrome.tabGroups.get(target.groupId)).title, this.token) : '';
-    if (!current() || (group || this.names[tab]?.project || '') !== original.project) return false;
+    if (!current() || !!group !== (original.type === 'group') ||
+        (group || this.names[tab]?.project || '') !== original.project) return false;
     const fresh = await chrome.tabs.get(tab);
     return current() && fresh.groupId === original.groupId && same(original,chat(fresh));
   }
@@ -433,18 +498,14 @@ class Bridge {
     if (!original || !current()) return false;
     if (guest ? !original.guest || link !== undefined : original.link !== link || (original.guest && !command.ticket)) return false;
     try {
-      if (command.ticket) {
-        if (!await this.verifyCard(tab,original,current) || !current()) return false;
-      } else {
-        const target = await chrome.tabs.get(tab);
-        if (!current() || !same(original, chat(target))) return false;
-      }
+      // The desktop and popup both reject intervening group/project changes.
+      if (!await this.verifyCard(tab,original,current) || !current()) return false;
       // Never navigate, open a new URL, submit input or match by tab title.
       const active = await chrome.tabs.update(tab, { active: true });
-      if (!current() || !same(original, chat(active)) || active.id !== tab) return false;
+      if (!current() || active.groupId !== original.groupId || !same(original, chat(active)) || active.id !== tab) return false;
       await chrome.windows.update(active.windowId, { focused: true });
       const confirmed = await chrome.tabs.get(tab);
-      const ok = current() && confirmed.active && confirmed.windowId === active.windowId &&
+      const ok = current() && confirmed.active && confirmed.groupId === original.groupId && confirmed.windowId === active.windowId &&
         same(original,chat(confirmed)) && same(original,this.sent.get(tab));
       if (ok) this.lastTicket = original.ticket;
       return ok;
@@ -527,11 +588,12 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
 });
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
-  if (['pet-chat-list','pet-chat-focus','pet-chat-note'].includes(message?.type)) {
+  if (['pet-chat-list','pet-chat-focus','pet-chat-note','pet-group-workset'].includes(message?.type)) {
     configured.then(() => {
       if (!bridge || sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('options.html') ||
           sender.tab?.incognito || (sender.frameId != null && sender.frameId !== 0)) return false;
       if (message.type === 'pet-chat-note') return bridge.setNote(message);
+      if (message.type === 'pet-group-workset') return bridge.fileGroup(message);
       return message.type === 'pet-chat-list' ? bridge.cards() : bridge.returnToCard(message.ticket,message.editId);
     }).then(reply, () => reply(false));
     return true;
