@@ -29,8 +29,15 @@ async function test(language) {
   const actions = [];
   const prefs = {};
   let note = '', workset = '', extra = [], returns = [], filed = [];
+  let following = '', toggles = [];
   const chrome = { runtime:{async sendMessage(m){
-    if (m.type==='pet-chat-list') return [{source:'gemini',type:'group',groupKey:'A',suffix:'19abcd',project:'北街',ticket:'example',note,workset,recent:true},...extra];
+    if (m.type==='pet-chat-list') return [{source:'gemini',type:'group',groupKey:'A',suffix:'19abcd',project:'北街',ticket:'example',note,
+      workset:workset || following,recent:true,following,automatic:!!following && !workset},...extra];
+    if (m.type==='pet-group-follow') {
+      toggles.push(structuredClone(m));
+      following = m.follow ? m.workset : '';
+      return true;
+    }
     if (m.type==='pet-group-workset') {
       filed.push(structuredClone(m));
       return m.workset === '旧工作集' ? 2 : false;
@@ -130,6 +137,31 @@ async function test(language) {
   assert.equal(pair()[0].children[0].textContent,'「白塔」 北街');
   assert.ok(!JSON.stringify(prefs).includes('白塔'));
   assert.deepEqual(returns,['example']);
+  pair()[1].onclick();
+  const toggle = get('followGroup');
+  assert.equal(get('fileAll').hidden,true);
+  assert.ok(toggle.textContent.includes(ui('跟随此组','Follow group')) && toggle.textContent.includes('北街'));
+  assert.equal(toggles.length,0);
+  get('workset').value = '合伙经营';
+  get('workset').oninput();
+  assert.ok(toggle.textContent.includes('合伙经营'));
+  const oldToggle = toggle.onclick;
+  await oldToggle();
+  assert.equal(toggles[0].members.length,1);
+  assert.equal(toggles[0].follow,true);
+  assert.equal(toggles[0].workset,'合伙经营');
+  assert.ok(pair()[0].children.at(-1).textContent.includes(ui('跟随标签组','Following group')));
+  pair()[1].onclick();
+  assert.ok(toggle.textContent.includes(ui('停止跟随','Stop following')));
+  await oldToggle();
+  assert.equal(toggles.length,1);
+  await toggle.onclick();
+  assert.equal(toggles[1].follow,false);
+  assert.equal(toggle.textContent,'');
+  assert.equal(get('fileScope').textContent,'');
+  assert.equal(returns.length,1);
+  assert.ok(!JSON.stringify(prefs).includes('合伙经营'));
+  console.log('PASS explicit group following, one-chat start, origin, old button and stop',language);
   extra = [
     {source:'grok',type:'group',groupKey:'A',ticket:'same',project:'北街',suffix:'bbbbba'},
     {source:'claude',type:'group',groupKey:'A',ticket:'kept',project:'北街',suffix:'bbbbbb',workset:'旧工作集'},

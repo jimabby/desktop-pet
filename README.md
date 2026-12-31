@@ -479,6 +479,10 @@ supported destination. Don't include credentials in URLs. The default
 
 整组操作包含该组内本次搜索没有显示的对话。已归类的对话和已有备注会保留，跳过访客、登录页和暂停的站点。标签组同名也不会串组。若成员、组名或备注发生变化，请重新检查后再试。面板分别列出来自 Chrome 标签组和网页项目的对话数。站点已打开并不代表已识别到项目或通过回跳测试。
 
+**让同组的新对话自动加入工作集。** 扩展 1.5.0 的「跟随此组」默认关闭。把一个有独立地址的已保存对话放进有名称的 Chrome 标签组。在「归类」或「修改」里选好工作集，留空可直接用组名。点「跟随此组」后，组内现有和新来的未归类对话都会标出「跟随标签组」。只包括已允许的站点，跳过访客卡、首页、登录页和无痕窗口。两组名字相同也只跟随你点选的那一组。
+
+手动归类优先。只修改备注可继续跟随。要让一条对话退出本次跟随，清空它的工作集后保存。也可填写其他工作集。点「停止跟随」会移除该组的自动归类，保留手动归类和备注。把对话移出原组会解除它在原组的绑定。组改名、被移除或不再包含可识别的已保存对话时，跟随结束。关闭连接、重新加载扩展或重启 Chrome 也会结束跟随。本次会话的跟随设置只在扩展内使用。
+
 工作集只保存在本次浏览器会话的扩展里，清除规则和备注相同。「修改」时可以单独清空任一栏。工作集不会更改 Chrome 标签组、站点项目、自动识别计数或桌宠任务卡。
 
 ### Original Chrome tabs
@@ -506,6 +510,10 @@ After pairing extension 1.3.0, enable **Show ChatGPT guest cards in Desktop Pet*
 **File a whole Chrome tab group.** In extension 1.4.0, open at least two saved chats in one named tab group, then choose **Organize** or **Edit**. Select **Add … unassigned chats** to use the group name, or first pick an existing name in the workset field. Save any label edit before filing the group.
 
 The group action includes chats hidden by the current search. It preserves labels and existing worksets and skips guests, sign-in pages and paused sites. Two identically named groups remain distinct. Check the list again if membership, names or labels change. The popup counts chats in tab groups separately from page projects. Detecting an open site alone cannot verify its projects or a return to a chat.
+
+**Include new chats in a tab group automatically.** In extension 1.5.0, following a group is off by default. Put one saved conversation in a named Chrome tab group. Choose **Organize** or **Edit**. Select a workset or leave the field blank to use the group name, then choose **Follow group**. Current and future unassigned chats in the selected group show **Following group**. Only allowed sites qualify. Guest cards, home pages, sign-in pages, incognito windows and other groups with the same name stay out.
+
+Manual worksets take priority. Editing a label alone keeps the automatic assignment. Clear the workset and save to exclude a chat from this rule, or enter a different workset. **Stop following** removes automatic assignments while retaining manual worksets and labels. Moving a chat out of the group releases its original association. Renaming or removing the group, losing its last eligible saved chat, disconnecting, reloading the extension or restarting Chrome ends the rule. Rules stay in the extension for the browser session.
 
 Worksets follow the same session and cleanup rules as labels. Choose **Edit** to clear either field independently. Worksets stay in the extension and leave Chrome tab groups, page projects, detection counts and desktop cards unchanged.
 

@@ -35,6 +35,7 @@
         <div id="fileGroup" hidden>
           <small id="fileScope"></small>
           <button type="button" id="fileAll" aria-describedby="fileScope"></button>
+          <button type="button" id="followGroup" aria-describedby="fileScope"></button>
         </div>
       </div>
       <small id="chatHint" role="status"></small>
@@ -56,7 +57,7 @@
     <button type="button" id="check" hidden>重新检查对话和项目</button>
     <small id="checkResult" role="status"></small>
     <small id="focus" role="status"></small>
-    <p id="intro">把同一项目的对话加入一个 Chrome 标签组，用项目名给组命名。桌宠会优先使用组名，其次识别网页明确标注的项目。也可点「归类」手动建工作集，集中查看不同 AI 的对话。工作集只在扩展里显示。</p>
+    <p id="intro">给 Chrome 标签组命名。桌宠优先使用组名，其次识别网页明确标注的项目。点「归类」可建立跨 AI 工作集。选择「跟随此组」后，新加入该组的对话自动归类。工作集只在扩展里显示。</p>
     <button type="button" id="pair">从本机文件配对</button>
     <input id="file" type="file" accept=".json" hidden>
     <small id="path">选择桌宠的 pet-connection.json。仅在本机读取，无需粘贴令牌。</small>

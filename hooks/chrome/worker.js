@@ -49,6 +49,9 @@ class Bridge {
     this.client = state.client;
     this.names = state.names || {};
     this.notes = state.notes || {};
+    // A rule is one explicit choice for one live Chrome group. Its
+    // assignments are derived at display time, never copied into notes.
+    this.follows = state.follows || {};
     this.hadTabs = !!state.hadTabs;
     this.probed = false;
     this.sent = new Map();
@@ -150,6 +153,34 @@ class Bridge {
 
   saveNotes() {
     return Object.keys(this.notes).length ? session.set({notes:this.notes}) : session.remove('notes');
+  }
+
+  saveFollows() {
+    return Object.keys(this.follows).length ? session.set({follows:this.follows}) : session.remove('follows');
+  }
+
+  // Invalidate reviews and edits without changing the desktop's tab target.
+  // A stop and restart with the same workset must not revive a stale button.
+  changeFollow(id,rule) {
+    if (rule) this.follows[id] = rule;
+    else delete this.follows[id];
+    for (const row of this.sent.values()) if (row.type === 'group' && row.groupId === id) {
+      const ticket = crypto.randomUUID();
+      if (this.lastTicket === row.ticket) this.lastTicket = ticket;
+      row.ticket = ticket;
+    }
+    this.listVersion = crypto.randomUUID();
+  }
+
+  groupChanged(group,removed) {
+    if (group && this.follows[group.id]) {
+      const old = [...this.sent.values()].find(r => r.type === 'group' && r.groupId === group.id);
+      if (removed || (old && projectName(group.title,this.token) !== old.project)) {
+        this.changeFollow(group.id,null);
+        this.saveFollows().catch(() => {});
+      }
+    }
+    this.refresh();
   }
 
   // Only the worker may initiate this read. Do not use a rejected push's
@@ -265,6 +296,18 @@ class Bridge {
       }
       await Promise.all(groups.values());
       if (bridge !== this || revision !== this.revision) return;
+      // Membership is re-established from actual allowed, saved chats on
+      // every scan, including the first scan after a worker restart.
+      const expired = [];
+      for (const [key,rule] of Object.entries(this.follows)) {
+        const id = Number(key), title = await groups.get(id);
+        if (!title || rule.tag !== await PetChats.scopeTag(title)) expired.push(id);
+      }
+      if (bridge !== this || revision !== this.revision) return;
+      if (expired.length) {
+        for (const id of expired) this.changeFollow(id,null);
+        this.saveFollows().catch(() => {});
+      }
       let changed = false;
       for (const id of Object.keys(this.names)) {
         if (!same(found.get(Number(id)), this.names[id])) { delete this.names[id]; changed = true; }
@@ -370,18 +413,24 @@ class Bridge {
     const groups = new Map();
     for (const row of this.sent.values()) if (row.type === 'group' && !groups.has(row.groupId))
       groups.set(row.groupId,row.ticket);
-    return [...this.sent].map(([id,{source, link, ticket, project, type, binding, groupId}]) => ({
-      ...(type === 'group' && { groupKey:groups.get(groupId) }),
-      source, suffix:type === 'guest' ? binding.slice(0,6) : link.slice(-6), ticket, type, project:type === 'pending' ? '' : project,
-      note:this.notes[id]?.label || '', workset:this.notes[id]?.workset || '',
-      editId:this.notes[id]?.editId || '', recent:this.lastTicket === ticket
-    }));
+    return [...this.sent].map(([id,{source, link, ticket, project, type, binding, groupId}]) => {
+      const note = this.notes[id];
+      const rule = type === 'group' && this.follows[groupId];
+      const automatic = !!rule && !note?.workset && note?.excluded !== rule.id;
+      return {
+        ...(type === 'group' && { groupKey:groups.get(groupId) }),
+        ...(rule && { following:rule.folder,automatic }),
+        source, suffix:type === 'guest' ? binding.slice(0,6) : link.slice(-6), ticket, type, project:type === 'pending' ? '' : project,
+        note:note?.label || '', workset:automatic ? rule.folder : note?.workset || '',
+        editId:note?.editId || '', recent:this.lastTicket === ticket
+      };
+    });
   }
 
   // One explicit snapshot, one write. Do not pick up newly arrived chats,
   // replace an assigned workset, or infer membership from matching names.
-  async fileGroup({members,workset}) {
-    if (!Array.isArray(members) || members.length < 2 || members.length > 128 ||
+  async fileGroup({members,workset}, action = 'file') {
+    if (!Array.isArray(members) || members.length < (action === 'file' ? 2 : 1) || members.length > 128 ||
         typeof workset !== 'string' || workset.length > 32) return false;
     const folder = projectName(workset,this.token);
     if (!folder) return false;
@@ -389,14 +438,17 @@ class Bridge {
     if (expected.size !== members.length) return false;
     const anchor = [...this.sent.values()].find(r => expected.has(r.ticket));
     if (anchor?.type !== 'group' || !(anchor.groupId >= 0)) return false;
+    const prior = this.follows[anchor.groupId];
+    if (action === 'stop' ? prior?.folder !== folder : !!prior) return false;
     const group = [...this.sent].filter(([,r]) => r.type === 'group' && r.groupId === anchor.groupId);
     const revision = this.revision;
     const current = () => bridge === this && revision === this.revision && group.length === members.length &&
       group.every(([id,r]) => r.project === anchor.project && this.allowed.has(r.source) &&
         this.sent.get(id)?.ticket === r.ticket && expected.get(r.ticket) === (this.notes[id]?.editId || ''));
     if (!current()) return false;
-    const pending = group.filter(([id]) => !this.notes[id]?.workset);
-    if (!pending.length) return false;
+    const pending = action === 'file' ? group.filter(([id]) => !this.notes[id]?.workset) : [];
+    if (action === 'file' && !pending.length) return false;
+    const rule = action === 'follow' ? {id:crypto.randomUUID(),folder,tag:await PetChats.scopeTag(anchor.project)} : null;
     const tags = await Promise.all(pending.map(([,r]) => noteTag(r)));
     if (!current()) return false;
     const [meta,tabs] = await Promise.all([chrome.tabGroups.get(anchor.groupId),
@@ -412,6 +464,20 @@ class Bridge {
       count++;
     }
     if (count !== group.length) return false;
+    if (action !== 'file') {
+      this.changeFollow(anchor.groupId,rule);
+      this.refresh(0);
+      try {
+        await this.saveFollows();
+        return bridge === this && (this.follows[anchor.groupId] || null) === rule;
+      } catch {
+        if (bridge === this && (this.follows[anchor.groupId] || null) === rule) {
+          this.changeFollow(anchor.groupId,prior);
+          this.refresh(0);
+        }
+        return false;
+      }
+    }
     const edits = pending.map(([id,row],i) => {
       const previous = this.notes[id];
       const note = {source:row.source,label:previous?.label || '',workset:folder,tag:tags[i],editId:crypto.randomUUID()};
@@ -445,7 +511,14 @@ class Bridge {
       const tag = await noteTag(row);
       if (!unchanged() || !await this.verifyCard(tab,row,unchanged) || !unchanged()) return false;
       const previous = this.notes[tab];
-      if (label || folder) this.notes[tab] = {source:row.source,label,workset:folder,tag,editId:crypto.randomUUID()};
+      const rule = row.type === 'group' && this.follows[row.groupId];
+      // Editing only the label must not turn an automatic assignment into a
+      // permanent one. Clearing the field opts this chat out of this rule.
+      const inherited = rule && folder === rule.folder && previous?.workset !== folder;
+      const excluded = rule && !folder ? rule.id : '';
+      const manual = inherited ? '' : folder;
+      if (label || manual || excluded) this.notes[tab] = {source:row.source,label,workset:manual,
+        ...(excluded && {excluded}),tag,editId:crypto.randomUUID()};
       else delete this.notes[tab];
       const pending = this.notes[tab];
       try {
@@ -555,12 +628,12 @@ async function configure() {
   }
   if (!valid) {
     if (previous) await stopObservers(patterns).catch(() => {});
-    await session.remove(['names','notes','hadTabs','lastFocus','client']);
+    await session.remove(['names','notes','follows','hadTabs','lastFocus','client']);
     await local.remove('pairingId');
     return;
   }
-  if (previous) await session.remove('notes');
-  const state = await session.get(['client','names','notes','hadTabs']);
+  if (previous) await session.remove(['notes','follows']);
+  const state = await session.get(['client','names','notes','follows','hadTabs']);
   // A Chrome extension reload discards session storage. Reuse only this
   // pairing's random id so our first sync replaces the old rows immediately.
   // Names, links, click bindings and tab ids never enter persistent storage.
@@ -588,12 +661,14 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
 });
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
-  if (['pet-chat-list','pet-chat-focus','pet-chat-note','pet-group-workset'].includes(message?.type)) {
+  if (['pet-chat-list','pet-chat-focus','pet-chat-note','pet-group-workset','pet-group-follow'].includes(message?.type)) {
     configured.then(() => {
       if (!bridge || sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('options.html') ||
           sender.tab?.incognito || (sender.frameId != null && sender.frameId !== 0)) return false;
       if (message.type === 'pet-chat-note') return bridge.setNote(message);
       if (message.type === 'pet-group-workset') return bridge.fileGroup(message);
+      if (message.type === 'pet-group-follow')
+        return typeof message.follow === 'boolean' && bridge.fileGroup(message,message.follow ? 'follow' : 'stop');
       return message.type === 'pet-chat-list' ? bridge.cards() : bridge.returnToCard(message.ticket,message.editId);
     }).then(reply, () => reply(false));
     return true;
@@ -636,7 +711,11 @@ chrome.tabs.onUpdated.addListener((id, change, tab) => {
     if (!bridge.landing.has(id) || 'url' in change || change.status === 'complete') bridge.refresh();
     return;
   }
-  if (old && !same(old, identity)) {
+  // A quick move away and back can finish inside the coalescing window.
+  // Invalidate the old click immediately, even if the next scan sees the
+  // same URL and group again.
+  const moved = old && 'groupId' in change && old.groupId !== change.groupId;
+  if (old && (moved || !same(old, identity))) {
     bridge.forget(id);
     bridge.refresh();
   } else if ('url' in change || 'groupId' in change || 'discarded' in change || change.status === 'complete') {
@@ -654,8 +733,8 @@ chrome.tabs.onCreated.addListener(tab => { if (!tab.incognito && bridge?.allows(
 chrome.tabs.onRemoved.addListener(removed);
 chrome.tabs.onReplaced.addListener((_newId, oldId) => { removed(oldId); bridge?.refresh(); });
 chrome.tabs.onAttached.addListener(() => bridge?.refresh());
-chrome.tabGroups.onUpdated.addListener(() => bridge?.refresh());
-chrome.tabGroups.onRemoved.addListener(() => bridge?.refresh());
+chrome.tabGroups.onUpdated.addListener(group => configured.then(() => bridge?.groupChanged(group,false)));
+chrome.tabGroups.onRemoved.addListener(group => configured.then(() => bridge?.groupChanged(group,true)));
 chrome.runtime.onStartup.addListener(() => bridge?.refresh());
 chrome.runtime.onInstalled.addListener(() => bridge?.refresh());
 reload();

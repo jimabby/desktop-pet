@@ -16,7 +16,7 @@ if (!zh) {
     pending: 'A page has not confirmed its project. Check again or name the Chrome tab group. Reloading may lose an anonymous chat.',
     landing: 'Open means only the site was detected. Home and sign-in pages cannot verify projects or returns. Open a conversation with its own URL.',
     check: 'Check chats and projects again',
-    intro: 'Give a Chrome tab group the name of your project. Desktop Pet uses that name first, then an explicit project label from the site. Choose Organize to group chats across AIs in a workset visible only in this extension.',
+    intro: 'Name a Chrome tab group. Desktop Pet uses that name first, then a project label from the site. Choose Organize to create a workset across AIs. Follow group includes new chats in that group. Worksets stay in this extension.',
     hint: 'Copy the local port and token from Desktop Pet settings under Advanced.',
     pair: 'Pair from local file',
     path: 'Select Desktop Pet’s pet-connection.json on this device. No upload or clipboard needed.',
@@ -48,14 +48,15 @@ const editor = el('noteEditor'), note = el('note'), workset = el('workset');
 const worksets = el('worksetFilter'), suggestions = el('worksetNames');
 const resume = el('resumeWorkset');
 const batch = el('fileGroup'), fileAll = el('fileAll'), fileScope = el('fileScope');
+const followGroup = el('followGroup');
 if (!zh) worksets.setAttribute('aria-label','Filter by workset');
 function closeEditor() {
   editor.hidden = true;
   note.value = '';
   workset.value = '';
-  note.oninput = workset.oninput = fileAll.onclick = null;
+  note.oninput = workset.oninput = fileAll.onclick = followGroup.onclick = null;
   batch.hidden = true;
-  fileScope.textContent = fileAll.textContent = '';
+  fileScope.textContent = fileAll.textContent = followGroup.textContent = '';
   el('noteLabel').textContent = '';
   el('saveNote').onclick = null;
   el('saveNote').disabled = false;
@@ -71,12 +72,16 @@ function offerGroup(row, cards, request, save) {
   if (!row.groupKey || row.type !== 'group') return;
   const rows = cards.filter(c => c.type === 'group' && c.groupKey === row.groupKey);
   const count = rows.filter(r => !r.workset).length;
-  if (rows.length < 2 || !count) return;
+  const following = row.following;
+  fileAll.hidden = !!following || rows.length < 2 || !count;
   const members = rows.map(({ticket,editId}) => ({ticket,editId}));
   const target = () => workset.value.trim() || row.project;
   batch.hidden = false;
-  fileScope.textContent = label('整个标签组「' + row.project + '」含筛选外对话。保留备注和已有工作集，跳过访客。',
-    'Whole tab group “' + row.project + '”, including filtered chats. Keep labels and existing worksets. Skip guests.');
+  fileScope.textContent = following
+    ? label('正在跟随「' + row.project + '」。清空工作集并保存可单独排除此对话。停止跟随时只移除自动归类。',
+        'Following “' + row.project + '”. Clear the workset and save to exclude this chat. Stopping removes only automatic assignments.')
+    : label('整个标签组「' + row.project + '」含筛选外对话。跟随也会归类新加入的对话，仅本次浏览器会话有效。保留手动归类，跳过访客。',
+        'Whole group “' + row.project + '”, including filtered chats. Following also includes new chats this browser session. Keep manual worksets and skip guests.');
   const update = () => {
     const dirty = note.value.trim() !== (row.note || '');
     const name = target();
@@ -85,30 +90,43 @@ function offerGroup(row, cards, request, save) {
       name.length > 32 ? label('请填写更短的工作集名','Enter a shorter workset name') :
       label('将 ' + count + ' 个未归类对话加入「' + name + '」',
         'Add ' + count + ' unassigned ' + (count === 1 ? 'chat' : 'chats') + ' to “' + name + '”');
+    const unsaved = following && workset.value.trim() !== (row.workset || '');
+    followGroup.disabled = save.disabled || !!unsaved || dirty || (!following && name.length > 32);
+    followGroup.textContent = dirty || unsaved ? label('请先保存修改','Save your edits first') :
+      following ? label('停止跟随 · ' + following,'Stop following · ' + following) :
+      name.length > 32 ? label('请填写更短的工作集名','Enter a shorter workset name') :
+      label('跟随此组 → ' + name, 'Follow group → ' + name);
   };
   note.oninput = workset.oninput = update;
   update();
-  fileAll.onclick = async function apply() {
-    if (request !== listRequest || fileAll.onclick !== apply || !chats.open || chats.hidden ||
+  const handler = button => async function apply() {
+    if (request !== listRequest || button.onclick !== apply || button.hidden || !chats.open || chats.hidden ||
         editor.hidden || save.disabled || rows.some(r => !el(r.source).checked)) return;
     update();
-    if (fileAll.disabled) return;
-    const name = target();
-    fileAll.disabled = save.disabled = true;
+    if (button.disabled) return;
+    const watch = button === followGroup;
+    const name = following || target();
+    fileAll.disabled = followGroup.disabled = save.disabled = true;
     let added = false;
     try {
-      added = await chrome.runtime.sendMessage({type:'pet-group-workset',members,workset:name});
+      added = await chrome.runtime.sendMessage(watch ?
+        {type:'pet-group-follow',members,workset:name,follow:!following} :
+        {type:'pet-group-workset',members,workset:name});
     } catch {}
-    if (request !== listRequest || fileAll.onclick !== apply) return;
-    if (added !== count) {
+    if (request !== listRequest || button.onclick !== apply) return;
+    if (added !== (watch ? true : count)) {
       save.disabled = false;
       update();
       hint.textContent = label('未完成归类，请检查标签组和工作集名后重试。','Could not file the group. Check the tabs and workset name.');
       return;
     }
     await renderChats();
-    if (request + 1 === listRequest) hint.textContent = label('已加入工作集「' + name + '」。','Added to “' + name + '”.');
+    if (request + 1 === listRequest) hint.textContent = !watch
+      ? label('已加入工作集「' + name + '」。','Added to “' + name + '”.')
+      : following ? label('已停止跟随。','Stopped following.') : label('已跟随此组。','Following this group.');
   };
+  fileAll.onclick = handler(fileAll);
+  followGroup.onclick = handler(followGroup);
 }
 function editNote(row, request, cards) {
   if (request !== listRequest || !chats.open || chats.hidden || !el(row.source).checked) return;
@@ -116,6 +134,9 @@ function editNote(row, request, cards) {
   hint.textContent = '';
   editor.hidden = false;
   el('noteLabel').textContent = names[row.source] + ' #' + row.suffix + label(' 的备注',' label');
+  el('worksetLabel').textContent = row.automatic
+    ? label('工作集 · 跟随标签组','Workset · following group')
+    : label('工作集 · 手动归类，可跨 AI','Workset · group chats across AIs');
   note.value = row.note || '';
   workset.value = row.workset || '';
   const save = el('saveNote');
@@ -145,7 +166,7 @@ function editNote(row, request, cards) {
 const finder = el('finder'), query = el('findChat'), result = el('matchCount');
 const fold = text => text.normalize('NFKC').toLowerCase();
 let entries = [], single = null, scope = '', chips = [];
-// A workset is an exact manual selection, independent of the project's
+// A workset is an exact local selection, independent of the project's
 // evidence and provider. An expired selection must never switch to another chat.
 let folder = '', enterTarget = '';
 const unassigned = ':unassigned', vanished = ':vanished';
@@ -341,8 +362,10 @@ async function renderChats() {
     action.textContent = label('回原标签','Return');
     const manual = document.createElement('b');
     manual.className = 'workset';
-    manual.textContent = row.workset ? label('工作集 · ','Workset · ') + row.workset : '';
-    button.append(project,detail,action,...(row.workset ? [manual] : []));
+    manual.textContent = row.automatic ? label('跟随标签组 · ','Following group · ') + row.workset :
+      row.workset ? (row.following ? label('手动归类 · ','Manual workset · ') : label('工作集 · ','Workset · ')) + row.workset :
+      row.following ? label('已单独排除','Excluded from group rule') : '';
+    button.append(project,detail,action,...(manual.textContent ? [manual] : []));
     button.onclick = async () => {
       if (request !== listRequest || item.hidden || !chats.open || button.disabled || !el(row.source).checked) return;
       button.disabled = true;
@@ -467,7 +490,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
   if (area === 'session' && changes.lastFocus) focused(changes.lastFocus.newValue);
   if (area === 'session' && changes.status) status(changes.status.newValue);
-  else if (area === 'session' && changes.notes && chats.open && editor.hidden) void renderChats();
+  else if (area === 'session' && (changes.notes || changes.follows) && chats.open && editor.hidden) void renderChats();
 });
 document.querySelector('form').onsubmit = async event => {
   event.preventDefault();

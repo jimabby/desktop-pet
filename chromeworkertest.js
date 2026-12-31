@@ -31,7 +31,7 @@ async function run() {
   tabs.push({ id:30, incognito:true, url:links[1] }, { id:31, url:'https://claude.ai/new' });
   const state = {}, prefs = { enabled:true, token }, calls = [];
   const find = id => tabs.find(tab => tab.id === id);
-  let unavailable = false, groupTitle = '同名项目';
+  let unavailable = false, groupTitle = '同名项目', renamed = '';
   const pageMessages = [];
   const receivers = new Map();
   const chrome = {
@@ -70,7 +70,7 @@ async function run() {
     },
     tabGroups:{
       onUpdated:event(), onRemoved:event(),
-      async get(id) { assert.ok(id===8 || id===9); return { title:groupTitle }; }
+      async get(id) { assert.ok(id===8 || id===9); return { title:id===9 && renamed || groupTitle }; }
     },
     windows:{ async update(id, change) {
       assert.deepEqual({ ...change }, { focused:true });
@@ -364,6 +364,83 @@ async function run() {
     await until(()=>state.status?.count===6 && bridge.list().length===6,'Group closed');
     assert.ok(!JSON.stringify(state).includes('旧工作集'));
     console.log('PASS group worksets, checked membership, private labels, guest exclusion and same-name desktop move');
+
+    // Follow one live group, never its namesake. Only saved participants in
+    // the exact current snapshot can opt in and never from a page script.
+    const follow = (rows,on=true,sender={}) => popup({type:'pet-group-follow',workset:'跨站经营',follow:on,
+      members:rows.map(({ticket,editId})=>({ticket,editId}))},sender);
+    const fresh = links.slice(0,5).map((url,i)=>({url,id:80+i,windowId:100,groupId:9}));
+    const visitor = {id:87,windowId:100,groupId:9,url:tempLink};
+    const group9 = async () => (await popup(cards)).slice(6).filter(r=>r.type==='group');
+    tabs.push(fresh[0],visitor);
+    chrome.tabs.onCreated.emit(fresh[0]);
+    await until(()=>state.status?.count===8,'One candidate and an anonymous visitor');
+    const firstMember = await group9();
+    assert.equal(firstMember.length,1);
+    assert.equal(firstMember[0].following,undefined);
+    assert.equal(state.follows,undefined);
+    assert.equal(await follow(firstMember,true,{url:fresh[0].url}),false);
+    assert.equal(await follow(firstMember,'yes'),false);
+    assert.equal(await follow(firstMember),true);
+    assert.equal(await pick(firstMember[0]),false);
+    assert.equal(await follow(firstMember,false),false);
+    assert.ok(!JSON.stringify(state.follows).includes(groupTitle));
+    assert.ok(!JSON.stringify([prefs,state.status,bridge.list()]).includes('跨站经营'));
+    tabs.push(...fresh.slice(1));
+    chrome.tabs.onCreated.emit(fresh[1]);
+    await until(()=>state.status?.count===12,'Chats arrive from the other four providers');
+    const arrivals = await group9();
+    assert.equal(new Set(arrivals.map(r=>r.source)).size,5);
+    assert.ok(arrivals.every(r=>r.automatic && r.workset==='跨站经营'));
+    assert.equal((await popup(cards))[7].workset,'','Guest excluded');
+    assert.equal((await popup(cards))[0].workset,'','Same name, different group');
+    assert.equal(await file(arrivals),false);
+    assert.equal(await name(arrivals[0],'摊位',{},'跨站经营'),true);
+    assert.equal(await name(arrivals[1],'手动',{},'别的工作集'),true);
+    assert.equal(await name(arrivals[2],'',{},''),true);
+    const overrides = await group9();
+    assert.ok(overrides[0].automatic && overrides[0].note==='摊位');
+    assert.ok(!overrides[1].automatic && overrides[1].workset==='别的工作集');
+    assert.ok(!overrides[2].automatic && overrides[2].workset==='');
+    assert.equal(await follow(arrivals,false),false,'Manual edits invalidate old stop buttons');
+    const beforeMove = bridge.list().at(-2);
+    for (const groupId of [-1,9]) {
+      fresh[3].groupId = groupId;
+      chrome.tabs.onUpdated.emit(fresh[3].id,{groupId},fresh[3]);
+    }
+    assert.equal(await pick(overrides[3]),false,'No stale clicks on a quick out-and-back move');
+    await until(()=>bridge.list().at(-2)?.jumpId!==beforeMove.jumpId,'Revalidate rapid move');
+    assert.equal(await jump(beforeMove),false);
+    assert.ok((await group9())[3].automatic);
+    fresh[4].groupId = -1;
+    chrome.tabs.onUpdated.emit(fresh[4].id,{groupId:-1},fresh[4]);
+    await until(()=>state.status?.sources.at(-1)[1]!=='group','Move out of followed group');
+    assert.equal((await popup(cards)).at(-1).workset,'');
+    assert.equal(await pick(overrides[4]),false);
+    assert.equal(await follow(await group9(),false),true);
+    assert.equal(state.follows,undefined);
+    const stopped = await group9();
+    assert.equal(stopped[0].workset,'');
+    assert.equal(stopped[0].note,'摊位');
+    assert.equal(stopped[1].workset,'别的工作集');
+    assert.equal(await pick(overrides[0]),false);
+    assert.equal(await follow(stopped),true);
+    assert.ok((await group9())[2].automatic,'Exclusion belongs only to the old rule');
+    renamed='新标签组';
+    chrome.tabGroups.onUpdated.emit({id:9,title:renamed});
+    await until(()=>!state.follows && bridge.list()[6]?.project===renamed,'Rename cancels rule');
+    assert.ok((await group9()).every(r=>!r.following && !r.workset));
+    assert.equal(await follow(await group9()),true);
+    chrome.tabGroups.onRemoved.emit({id:9});
+    await until(()=>!state.follows,'Old rule cannot apply to a reused group ID');
+    assert.equal(await follow(await group9()),true);
+    for (const tab of fresh) closeTab(tab);
+    await until(()=>state.status?.count===7 && !state.follows,'No eligible chats left in followed group');
+    closeTab(visitor);
+    renamed='';
+    await until(()=>state.status?.count===6 && bridge.list().length===6,'No stale group entries');
+    assert.deepEqual(calls,[]);
+    console.log('PASS group following, five simulated providers, guest exclusion, manual overrides, stale buttons, moves, rename and cleanup');
     assert.equal(await popup({type:'pet-chat-focus',link:tabs[0].url,tab:10}),false);
     for (const [i,card] of previews.entries()) {
       assert.equal(card.suffix,links[i].slice(-6));
@@ -466,6 +543,8 @@ async function run() {
     assert.ok(await project('宅院'));
     await until(() => bridge.list()[1]?.project === '宅院' && waiting(), 'Project restored before restart');
     const beforeRestart = bridge.list()[1], client = state.client;
+    const group8 = async () => (await popup(cards)).filter(r=>r.type==='group');
+    assert.equal(await follow(await group8()),true);
     assert.equal(await name((await popup(cards))[1],'Project review',{},'Work across sites'),true);
     vm.runInContext('bridge.stop(); bridge = null',env);
     env = startWorker();
@@ -473,6 +552,9 @@ async function run() {
     assert.equal(state.client,client);
     assert.equal(bridge.list().length,6);
     assert.equal(bridge.list()[1].project,'宅院');
+    assert.ok((await group8()).every(r=>r.workset==='跨站经营' && r.automatic));
+    assert.equal(await follow(await group8(),false),true);
+    console.log('PASS group following survives worker sleep after checking live membership');
     assert.equal((await popup(cards))[1].note,'Project review');
     assert.equal((await popup(cards))[1].workset,'Work across sites');
     assert.equal(await jump(beforeRestart),false);
