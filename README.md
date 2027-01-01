@@ -467,11 +467,11 @@ supported destination. Don't include credentials in URLs. The default
 
 桌宠识别 ChatGPT、Claude、Grok、Gemini、DeepSeek 的已保存对话。把不同网站的几个标签放进同一个命名标签组，就能按组名筛选。没有组名时，只尝试识别页面明确标出的项目或 ChatGPT 项目路径的短编号。检查完成且没有明确名称时显示「网页未检出项目名」。短编号只帮助区分会话。点「回原标签」，扩展会检查标签页和对话地址是否仍然匹配。失效时请刷新任务列表。扩展面板显示各站的识别数和最近一次切回结果。
 
-**不用个人账号做访客测试（扩展 1.12.0）。** 建议另建未登录、不同步的 Chrome 资料。先在扩展顶部勾选「仅限访客」，再配对和打开测试对话。此选项默认关闭，保存在本机资料中。切换会撤销旧任务卡，并清除扩展内的工作集、跟随规则、备注和下一步。切回常规模式前，先关闭不希望识别的标签。
+**不用个人账号做访客测试（扩展 1.12.1）。** 建议另建未登录、不同步的 Chrome 资料。先在扩展顶部勾选「仅限访客」，再配对和打开测试对话。此选项默认关闭，保存在本机资料中。切换会撤销旧任务卡，并清除扩展内的工作集、跟随规则、备注和下一步。切回常规模式前，先关闭不希望识别的标签。
 
 - 只有具备独立对话地址、可见登录入口和可用输入区的顶层页面才进入列表。ChatGPT 只接受匿名对话路径，同时核对登录与注册两个控件。Gemini 排除账号路径和账号参数，登录入口若是页内占位链接，必须另有登录按钮。只匹配固定的中英文登录和注册文案，未通过时显示简短原因。首页、验证页、可见账号控件、无响应的旧标签或休眠标签均不生成访客卡。未确认时可以点「重新检查对话和项目」。不要为测试刷新尚未保存的内容。
 - 展开列表和切回时都重新核验原标签。Chrome 组名仅表示浏览器分组。此模式不提取网页项目名、不看标签标题、不提供工作集编辑，也不读取账号名称、登录凭据、表单值或消息正文。未确认的页面不会发送给桌宠。
-- 若想从桌宠切回 ChatGPT，另开「在桌宠显示 ChatGPT 访客卡」。桌宠只接收标签编号与随机标识。其余四站在通过复核后，扩展向已配对的本机桌宠发送规范对话地址、AI 名称、标签编号、随机标识及可用的 Chrome 组名。不会把地址传到外部服务。
+- 若想从桌宠切回 ChatGPT，另开「在桌宠显示 ChatGPT 访客卡」。桌宠只接收标签编号与随机标识。其余四站通过复核后，只有兼容的本机桌宠能收到 AI 名称、标签编号、随机标识及可用的 Chrome 组名。所有访客对话的网址都留在扩展内。扩展与桌宠显示同一随机编号，点击时按配对资料、原标签和完整标识核对，用户脚本的备注与状态单独显示。旧版桌宠不支持新版访客卡时，这四站仍可在扩展内切回。请同时更新扩展与桌宠，旧扩展仍遵循其原有的对话地址共享规则。
 - 访客凭据来自网页界面，不能证明服务端的账号状态。网页改版或弹窗会影响判断。要确保不使用个人账号，请坚持使用独立、未登录的 Chrome 资料。该模式仅控制本扩展，不影响其他资料或用户脚本。
 
 **复核旧页面（扩展 1.11.0）。** 在「查看项目并切回对话」中筛选「回页面」，点某一张卡旁的「复核」。扩展只向该标签的顶层页面发一次请求，查看是否有可见输入区、明确的项目名或登录验证界面。无需打开标题预览。检测到输入区后卡片会转入「回对话」，从当前「回页面」筛选中移出。Chrome 标签组、手动工作集和网页项目的来源仍分别标注。
@@ -537,11 +537,11 @@ Use a provider chip, **Last switch** or **Labeled** to filter the open cards. Co
 
 Search the open list by project, AI name, label or chat suffix. Combine words like “Gemini Map” to narrow the list. Press Enter when one conversation matches, or click a card when several do. Searches stay in the open panel and disappear when you close the list.
 
-**Test without a personal account (extension 1.12.0).** Use a separate signed-out Chrome profile with sync off. Turn on **Guests only** at the top of the extension before pairing or opening test conversations. This local preference defaults to off. Switching modes invalidates previous cards and clears extension labels, worksets, follow rules and next steps. Close sensitive tabs before returning to ordinary mode.
+**Test without a personal account (extension 1.12.1).** Use a separate signed-out Chrome profile with sync off. Turn on **Guests only** at the top of the extension before pairing or opening test conversations. This local preference defaults to off. Switching modes invalidates previous cards and clears extension labels, worksets, follow rules and next steps. Close sensitive tabs before returning to ordinary mode.
 
 - Checks require a distinct chat address, a visible sign-in control and a usable input in the top frame. ChatGPT requires an anonymous route and separate login and sign-up controls. Gemini excludes account paths and account parameters. Its local placeholder link needs an additional sign-in button. Only fixed Chinese and English authentication labels are matched. The panel shows short exclusion reasons. Landing pages, verification gates, account controls, unresponsive older tabs and sleeping tabs cannot create guest cards. Try **Check chats and projects again** if unsure. Avoid reloading unsaved chats.
 - The extension rechecks the exact tab when displaying cards and before switching. Chrome groups only identify browser groups. This mode skips site projects, tab titles and workset editing. It never reads account names, credentials, field values or messages, and never sends unconfirmed pages to Desktop Pet.
-- To switch back to ChatGPT from the pet, separately enable **Show ChatGPT guest cards in Desktop Pet**. Only the tab number and a random identifier are shared. For confirmed guests on the other four sites, the paired local pet receives the canonical chat link, AI provider, tab number, random identifier and any eligible Chrome group name. No link is sent to an external service.
+- To switch back to ChatGPT from the pet, separately enable **Show ChatGPT guest cards in Desktop Pet**. Only the tab number and a random identifier are shared. For the other four sites, a compatible local pet receives the AI provider, tab number, random identifier and eligible Chrome group label once the page passes verification. All guest links stay in the extension. The two panels show the same random tag. Switches check the paired profile, original tab and full binding. Userscript labels and status stay separate. With an older desktop pet these four sites remain available in the extension only. Upgrade both components, since older extensions still use their original link-sharing rules.
 - These checks use visible page structure. They cannot establish server-side account status. Site changes or overlays can affect detection. Keep a dedicated signed-out profile for tests that must avoid personal accounts. This preference applies only to this extension in that profile, independently of any userscript.
 
 **Recheck an older page (extension 1.11.0).** Expand **View projects and return to a chat**, filter for **Page**, then select **Recheck** beside a card. The extension asks only that tab’s top frame about a visible input, explicit project labels and access gates. No title preview is needed. Finding a chat input moves the card to **Chat** and out of the **Page** filter. Chrome groups, manual worksets and site project labels still have separate origins.

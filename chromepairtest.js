@@ -695,6 +695,12 @@ async function test(language) {
   assert.ok(get('status').textContent.includes(ui('仅限访客','Guests only')));
   assert.ok(get('geminiState').textContent.includes(ui('未发送','excluded')));
   assert.ok(get('geminiState').textContent.includes(ui('缺少可用输入区','No usable input')));
+  assert.ok(get('geminiState').textContent.includes(ui('仅限扩展','extension only')));
+  assert.ok(visible()[0].children[0]['aria-label'].includes(ui('仅限扩展','extension only')));
+  changed({status:{newValue:{guestOnly:true,count:1,visitorAccepted:true,sources:[['gemini','group','guest']],targets:[['gemini','guest']]}}},'session');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(get('geminiState').textContent.includes(ui('已连桌宠','paired')));
+  assert.ok(visible()[0].children[0]['aria-label'].includes(ui('已连桌宠','paired')));
   assert.ok(visible()[0].children[0]['aria-label'].includes(ui('Chrome 标签组','Chrome tab group')));
   assert.equal(sourceCount('guest'),'1');
   assert.equal(sourceCount('group'),'1');

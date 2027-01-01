@@ -92,7 +92,7 @@ function renderRow(r) {
   meta.dataset.tool = [r.project ? r.source : '', r.hint].filter(Boolean).join(' · ');
   meta.dataset.status = r.status;
   meta.dataset.origin = r.status === 'detected' ? ({auto:ui('Project','网页项目'),
-    group:ui('Tab group','标签组'),guest:ui('Guest','访客'),none:ui('Chat only','仅对话')})[r.projectSource] || '' : '';
+    group:ui('Tab group','标签组'),guest:r.project ? ui('Guest group','访客标签组') : ui('Guest','访客'),none:ui('Chat only','仅对话')})[r.projectSource] || '' : '';
   meta.dataset.time = String(r.until || r.since || 0);
   updateTime(meta);
   action.disabled = !r.jumpLabel;
@@ -101,7 +101,7 @@ function renderRow(r) {
   node('span','action',action,label);
   action.title = [caption, r.project ? r.source : '', r.hint, titles[r.status], r.jumpLabel || label].filter(Boolean).join(' · ');
   const origin = { group:ui('Tab group','Chrome 标签组'), auto:ui('Detected project','自动识别的项目'),
-    guest:ui('Guest · only while this tab stays open','访客 · 仅限当前打开的标签页'),
+    guest:r.project ? ui('Guest · Chrome tab group','访客 · Chrome 标签组') : ui('Guest · only while this tab stays open','访客 · 仅限当前打开的标签页'),
     manual:ui('Nickname','自定别名'), none:ui('No project detected','未识别到项目') }[r.projectSource];
   if (origin) action.title += ' · ' + origin;
   action.setAttribute('aria-label',action.title);

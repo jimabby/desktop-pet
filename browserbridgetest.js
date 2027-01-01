@@ -151,6 +151,37 @@ async function run() {
     await assert.rejects(tasks.jump(guestRow.key,guestRow.jumpId));
     console.log('PASS private guest cards, opt-out, presentation and original-tab commands');
 
+    // Same tab numbers and labels in two profiles remain distinct. A
+    // userscript reporting that chat must not label a linkless guest card.
+    const gem = {tab:120,binding:randomUUID(),source:'gemini',group:'北街'};
+    const second = {...gem,binding:randomUUID()};
+    const visitors = list=>request('sync',{client,tabs,visitorTabs:list});
+    for (const invalid of [null,{},[gem,gem],[{...gem,tab:tabs[0].tab}],Array(129).fill(gem),
+         [{...gem,source:'chatgpt'}],[{...gem,source:'other'}],[{...gem,link:tabs[3].link}],
+         [{...gem,group:token}],[{...gem,group:'https://example.org'}],[{...gem,group:null}]])
+      assert.equal((await visitors(invalid)).status,400);
+    assert.equal((await request('sync',{client,tabs,guestTabs:[guest],visitorTabs:[{...gem,tab:119}]})).status,400);
+    assert.equal(JSON.parse((await visitors([gem])).text).visitorTabs,true);
+    assert.equal((await request('sync',{client:other,tabs:[],visitorTabs:[second]})).status,200);
+    const note = {source:'gemini', session:'web:isolated', link:'https://gemini.google.com/app/0123456789abcdef',
+      projectSource:'manual', project:'Private alias', event:'busy'};
+    sessions.accept(note);
+    const guestCards = snapshot().filter(r=>r.projectSource==='guest');
+    assert.equal(guestCards.length,2);
+    assert.notEqual(guestCards[0].key,guestCards[1].key);
+    assert.deepEqual(guestCards.map(r=>r.hint),[gem,second].map(t=>'#'+t.binding.slice(0,6)));
+    assert.ok(guestCards.every(r=>r.project===gem.group && r.status==='detected' && r.canJump));
+    assert.ok(!JSON.stringify(bridge.list().filter(r=>r.projectSource==='guest')).includes('https://'));
+    assert.ok(snapshot().some(r=>r.project===note.project && r.status==='busy'));
+    await click(gem,()=>tasks.jump(guestCards[0].key,guestCards[0].jumpId));
+    sessions.accept({...note,event:'session-end'});
+    await request('sync',{client:other,tabs:[]});
+    await assert.rejects(tasks.jump(guestCards[1].key,guestCards[1].jumpId));
+    await visitors([{...gem,group:'南街'}]);
+    await assert.rejects(tasks.jump(guestCards[0].key,guestCards[0].jumpId));
+    await sync(tabs);
+    console.log('PASS linkless guest groups, userscript isolation, identical labels and tab numbers in distinct profiles');
+
     // A userscript may have a better label, but no native tab identifier.
     // Merge only if the URL identifies one window. Never guess across copies.
     const web = { source: old.source, session: 'web:demo', link: old.link,

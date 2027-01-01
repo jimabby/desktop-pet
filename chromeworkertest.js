@@ -966,6 +966,12 @@ async function run() {
       });
     }
     tabs.push(...fixtures);
+    // Inspect only the synthetic loopback traffic for the two test cards.
+    const guestPackets=[];
+    env.fetch=(url,options)=>{
+      if(url.endsWith('/sync'))guestPackets.push(JSON.parse(options.body));
+      return fetch(url,options);
+    };
     chrome.tabs.onCreated.emit(guestGem);
     await until(()=>state.status?.guestOnly && state.status.count===2 && waiting(),'Two verified guest routes');
     assert.ok(state.status.excluded.some(r=>r.includes('blocked')));
@@ -977,11 +983,18 @@ async function run() {
     assert.equal(isolated[0].project,groupTitle);
     assert.equal(await name(isolated[0],'Should fail'),false);
     assert.ok(!JSON.stringify([state,isolated,bridge.list()]).includes(guestGPT.url));
-    assert.ok(!JSON.stringify([state,isolated]).includes(guestGem.url));
-    assert.deepEqual(bridge.list().map(x=>x.projectSource),['group','guest']);
+    assert.ok(!JSON.stringify([state,isolated,guestPackets,bridge.list()]).includes(guestGem.url));
+    assert.ok(guestPackets.some(p=>p.visitorTabs?.length===1 && !p.tabs.length));
+    assert.equal(state.status.visitorAccepted,true);
+    const gemCard=bridge.list().find(x=>x.source==='gemini');
+    assert.equal(gemCard.projectSource,'guest');
+    assert.equal(gemCard.hint,'#'+isolated[0].suffix);
+    assert.equal(gemCard.project,groupTitle);
+    assert.equal(gemCard.link,undefined);
+    assert.equal(bridge.list().find(x=>x.source==='chatgpt').hint,'#'+isolated[1].suffix);
     assert.ok(!pageMessages.some(([id,kind])=>id>=75 && kind==='pet-project-rescan'));
     assert.ok(!pageMessages.some(([id,kind])=>[77,78,81,82].includes(id)&&kind==='pet-guest-check'));
-    assert.equal(await jump(bridge.list()[0]),true);
+    assert.equal(await jump(gemCard),true);
     assert.equal(await pick(isolated[1]),true);
     assert.deepEqual(calls.splice(0),[['tab',75],['window',35],['tab',76],['window',36]]);
     proof='blocked';
@@ -995,6 +1008,30 @@ async function run() {
     receivers.delete(guestGPT.id);
     assert.equal((await popup(cards)).length,1,'No receiver, no card');
     assert.equal(await pick(isolated[1]),false);
+    offer(false);
+    // Disable pairing with a modern peer, then start with a pre-upgrade
+    // desktop. A fresh capability handshake is required for every pairing.
+    await until(()=>!bridge.list().some(row=>row.source==='chatgpt'),'No legacy cards');
+    await vm.runInContext('configured',env);
+    const oldPackets=[];
+    env.fetch=(url,options)=>{
+      if(!url.endsWith('/sync')) return fetch(url,options);
+      oldPackets.push(JSON.parse(options.body));
+      return Promise.resolve(new Response('{"ok":true,"guestTabs":true}'));
+    };
+    strict(true);
+    await until(()=>state.status?.guestOnly && state.status.count===1 && state.status.visitorAccepted===false &&
+      oldPackets.length>=2,'Older pet receives empty snapshot');
+    assert.ok(oldPackets.every(p=>!p.tabs.length && !p.visitorTabs));
+    assert.ok(!JSON.stringify(oldPackets).includes(guestGem.url));
+    assert.ok(!waiting());
+    assert.equal(await pick((await popup(cards))[0]),true);
+    assert.deepEqual(calls.splice(0),[['tab',75],['window',35]]);
+    env.fetch=fetch;
+    await popup({type:'pet-check-sites'});
+    await until(()=>state.status?.visitorAccepted && bridge.list().length===1 && waiting(),'Upgrade on the next review');
+    assert.equal(await jump(gemCard),false);
+    console.log('PASS same guest numbers, no guest URL, extension-only fallback and capability recovery');
     for(const t of fixtures){receivers.delete(t.id);closeTab(t);}
     await until(()=>state.status?.count===0 && !bridge.list().length,'Last verified guest closes');
     strict(false);

@@ -67,9 +67,10 @@ function createBrowserBridge({ changed = () => {}, clock = Date.now } = {}) {
     }
     return false;
   }
-  function sync(id, tabs, token, guestTabs = []) {
+  function sync(id, tabs, token, guestTabs = [], visitorTabs = []) {
     expire();
-    if (!Array.isArray(tabs) || tabs.length > 128 || !Array.isArray(guestTabs) || guestTabs.length > 128 ||
+    if (!Array.isArray(tabs) || tabs.length > 128 || !Array.isArray(guestTabs) ||
+        !Array.isArray(visitorTabs) || guestTabs.length + visitorTabs.length > 128 ||
         (!clients.has(id) && clients.size >= 12)) return false;
     const c = clients.get(id) || { id, tabs:new Map() };
     const next = new Map();
@@ -93,21 +94,32 @@ function createBrowserBridge({ changed = () => {}, clock = Date.now } = {}) {
           session:'', status:'detected', detected:true, browser:true, updatedAt:clock() }});
       }
     }
-    // A guest entry has a separate, closed schema. It cannot introduce
-    // links, projects or named tasks and cannot replace another tab.
-    for (const t of guestTabs) {
-      if (!t || Object.keys(t).length !== 2 || !Number.isSafeInteger(t.tab) || t.tab < 0 ||
-          next.has(t.tab) || typeof t.binding !== 'string' || !uuid.test(t.binding)) return false;
+    // The original ChatGPT card permits only a tab and binding. Other
+    // signed-out sites have a separate schema with an optional group label.
+    // No guest card ever has a URL or participates in userscript matching.
+    function addGuest(t, source, group) {
       const { tab, binding } = t;
+      if (!Number.isSafeInteger(tab) || tab < 0 || next.has(tab) ||
+          typeof binding !== 'string' || !uuid.test(binding)) return false;
       const previous = c.tabs.get(tab);
-      if (previous?.binding === binding && previous.row.projectSource === 'guest') {
+      if (previous?.binding === binding && previous.row.projectSource === 'guest' &&
+          previous.row.source === source && previous.row.project === group) {
         next.set(tab, previous);
       } else {
         const uid = ++serial;
-        next.set(tab, {binding,row:{ key:'browser:' + uid, jumpId:'b' + uid, source:'chatgpt',
-          project:'', projectSource:'guest', hint:'#' + binding.slice(0,6),
+        next.set(tab, {binding,row:{ key:'browser:' + uid, jumpId:'b' + uid, source,
+          project:group, projectSource:'guest', hint:'#' + binding.slice(0,6),
           session:'', status:'detected', detected:true, browser:true, updatedAt:clock() }});
       }
+      return true;
+    }
+    for (const t of guestTabs) {
+      if (!t || Object.keys(t).length !== 2 || !addGuest(t,'chatgpt','')) return false;
+    }
+    for (const t of visitorTabs) {
+      if (!t || Object.keys(t).length !== 4 || !['claude','grok','gemini','deepseek'].includes(t.source) ||
+          typeof t.group !== 'string' || projectName(t.group,token) !== t.group ||
+          !addGuest(t,t.source,t.group)) return false;
     }
     const revised = c.tabs.size !== next.size || [...next].some(([k,v]) => c.tabs.get(k)?.row !== v.row);
     if (c.job && next.get(c.job.tab)?.row !== c.job.row) finish(c,false);
@@ -159,8 +171,8 @@ function createBrowserBridge({ changed = () => {}, clock = Date.now } = {}) {
       if (!data || !uuid.test(data.client) || typeof data.client !== 'string' || token !== getToken())
         return respond(res,400);
       if (url.pathname === '/browser/sync') {
-        if (!sync(data.client,data.tabs,token,data.guestTabs)) return respond(res,400);
-        return respond(res,200,{ ok:true, guestTabs:true });
+        if (!sync(data.client,data.tabs,token,data.guestTabs,data.visitorTabs)) return respond(res,400);
+        return respond(res,200,{ ok:true, guestTabs:true, visitorTabs:true });
       } else if (url.pathname === '/browser/ack') {
         expire();
         const c = clients.get(data.client);

@@ -29,7 +29,7 @@ if (!zh) {
     connect: 'Save and enable', disconnect: 'Disable and clear token',
     guestOnlyLabel: 'Guests only',
     guestOnlyHint: 'Show chats with clear guest signals only. Switching clears earlier cards, labels and worksets. Use a separate signed-out Chrome profile and enable before pairing.',
-    guestOnlyInfo: 'Chrome groups only. No tab titles or site projects. Enable ChatGPT guest cards separately for anonymous returns. For other verified guests the local pet receives the canonical chat link and group name. Unknown pages are excluded.',
+    guestOnlyInfo: 'Chrome groups only. No tab titles or site projects. Enable ChatGPT guest cards separately for anonymous returns. Other guest cards share the AI name, tab number, random ID and Chrome group with a compatible local pet. No guest links are sent. With older versions these cards stay in the extension.',
     guestLabel: 'Show ChatGPT guest cards in Desktop Pet',
     guestHint: 'Send only the tab number and a random ID to the local app to return to open guest chats. Off by default.',
     privacy: 'Guest links stay in this extension. When enabled, this extension sends the canonical saved chat link, tab ID, random revision, AI name and project to the local app. It ignores incognito tabs and messages. Tab titles are used only for temporary previews. The token stays in local extension storage on this browser.'
@@ -566,7 +566,7 @@ async function renderChats() {
     const grouped = row.type === 'group' || (strict && !!row.groupKey);
     const pageType = strict ? 'guest' : grouped ? row.pageType || 'pending' : row.type;
     const evidence = strict ? ((grouped ? sourceLabels.group + ' · ' : '') +
-      (row.source==='chatgpt' && !guestSynced ? origins.guest : label('访客 · 已连桌宠','Guest · paired'))) : grouped ? sourceLabels.group + ' · ' + (pageType === 'auto' ?
+      (guestPaired(row.source) ? label('访客 · 已连桌宠','Guest · paired') : label('访客 · 仅限扩展','Guest · extension only'))) : grouped ? sourceLabels.group + ' · ' + (pageType === 'auto' ?
       label('网页也有项目名','Site name also detected') : origins[pageType]) : origins[pageType];
     detail.textContent = (row.project ? names[row.source] + ' · ' : '') + evidence + ' · #' + row.suffix +
       (position ? ' · ' + position : '') +
@@ -706,7 +706,10 @@ chats.ontoggle = renderChats;
 function hideChats() { chats.open = false; void renderChats(); }
 document.addEventListener?.('visibilitychange', () => { if (document.hidden) hideChats(); });
 globalThis.addEventListener?.('pagehide',hideChats);
-let enabled = false, guestSynced = false;
+let enabled = false, guestSynced = false, visitorSynced = false;
+function guestPaired(source) {
+  return source === 'chatgpt' ? guestSynced : visitorSynced;
+}
 const guestCards = el('guestCards'), guestOnly = el('guestOnly');
 function status(state) {
   const strict = !!guestOnly.checked;
@@ -714,6 +717,7 @@ function status(state) {
   el('guestOnlyInfo').hidden = !strict;
   for (const id of ['intro','returnHint','previewChoice','peekHint','privacy']) el(id).hidden = strict;
   if (strict) peek.checked = false;
+  visitorSynced = enabled && strict && !!state?.visitorAccepted;
   guestSynced = enabled && el('chatgpt').checked && guestCards.checked && !!state?.guestAccepted;
   const on = enabled && !state;
   let text = on ? label('正在连接…', 'Connecting…') : label('已关闭', 'Disabled');
@@ -750,7 +754,7 @@ function status(state) {
       continue;
     }
     const types = state?.sources?.filter(row => row[0] === key).flatMap(row => row.slice(1)) || [];
-    const details = [['guest',guestSynced || (strict && key!=='chatgpt') ? label('访客 · 已连桌宠','guest · paired') : label('访客 · 仅限扩展','guest · extension only')],['group',label('Chrome 组','Chrome group')],['auto',label('网页项目名','site project')],['code',label('项目代号','project code')],
+    const details = [['guest',guestPaired(key) ? label('访客 · 已连桌宠','guest · paired') : label('访客 · 仅限扩展','guest · extension only')],['group',label('Chrome 组','Chrome group')],['auto',label('网页项目名','site project')],['code',label('项目代号','project code')],
       ['none',label('未检出项目名','no site name')],['pending',label('网页待确认','site pending')]]
       .map(([type,title]) => [types.filter(t => t === type).length,title])
       .filter(([count]) => count).map(([count,title]) => title + ' ' + count);

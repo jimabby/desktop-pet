@@ -224,7 +224,7 @@
     if (row.projectSource === 'group') detail.push(t('Tab group', '标签组'));
     if (row.projectSource === 'auto') detail.push(t('Detected project', '自动识别'));
     if (row.projectSource === 'manual') detail.push(t('Nickname', '自定别名'));
-    if (row.projectSource === 'guest') detail.push(t('Guest tab', '访客标签'));
+    if (row.projectSource === 'guest') detail.push(row.project ? t('Guest · Chrome tab group', '访客 · Chrome 标签组') : t('Guest tab', '访客标签'));
     if (group === 0) {
       const waited = duration(prompt?.at ? Math.max(0, Date.now() - prompt.at) : row.waitingMs || 0);
       detail.push(t('Waiting ' + waited, '已等待 ' + waited));

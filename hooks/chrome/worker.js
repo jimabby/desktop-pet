@@ -85,6 +85,8 @@ class Bridge {
     this.revision = 0;
     this.allowed = new Set(sites.filter(site => prefs['allow.' + site] !== false));
     this.guestOnly = prefs.guestOnly === true;
+    this.visitorSupport = state.visitorSupport === true;
+    this.visitorAccepted = false;
     this.guestCards = prefs.guestCards === true;
     this.guestAccepted = false;
     this.applySelection();
@@ -402,7 +404,7 @@ class Bridge {
       for (const [id, identity] of this.checked) {
         if (!landing.get(id)?.checked && !same(found.get(id),identity)) this.checked.delete(id);
       }
-      const rows = [], guestTabs = [], scans = [];
+      const rows = [], guestTabs = [], visitorTabs = [], scans = [];
       for (const tab of tabs) {
         const identity = found.get(tab.id);
         if (!identity) continue;
@@ -423,11 +425,13 @@ class Bridge {
         identity.project = project;
         identity.ticket = previous?.binding === identity.binding && previous.groupId === tab.groupId &&
           previous.project === project ? previous.ticket : crypto.randomUUID();
-        // A guest URL never leaves this worker. Older apps ignore the
-        // optional array and can still process the saved tabs as usual.
+        // Strict-mode guest URLs stay here. ChatGPT keeps its original
+        // opt-in, linkless protocol. Other sites need explicit support.
         identity.type = identity.guest ? 'guest' : group ? 'group' : project ? 'auto' : 'none';
         if (identity.guest && this.guestCards) guestTabs.push({ tab:tab.id, binding:identity.binding });
-        if (!identity.guest) rows.push({ tab:tab.id, binding:identity.binding, source:identity.source, link:identity.link, project,
+        if (!identity.guest && this.guestOnly) {
+          visitorTabs.push({tab:tab.id, binding:identity.binding, source:identity.source, group});
+        } else if (!identity.guest) rows.push({ tab:tab.id, binding:identity.binding, source:identity.source, link:identity.link, project,
           projectSource:identity.type });
       }
       if (bridge !== this || revision !== this.revision) return;
@@ -439,7 +443,7 @@ class Bridge {
       }
       if (bridge !== this || revision !== this.revision) return;
       this.removeNotes(stale);
-      if (!rows.length && !guestTabs.length && this.waiting) {
+      if (!rows.length && !guestTabs.length && !(visitorTabs.length && this.visitorSupport) && this.waiting) {
         // This cancellation is intentional. Do not re-arm the heartbeat
         // while the empty snapshot is being acknowledged.
         const old = this.waiting;
@@ -447,20 +451,28 @@ class Bridge {
         old.abort();
       }
       // Verify the credentials once even when no matching chats are open.
-      let accepted = false;
-      if (rows.length || guestTabs.length || this.hadTabs || !this.probed) {
-        const reply = await request(this, 'sync', { tabs: rows, ...(guestTabs.length && {guestTabs}) }, controller);
+      let accepted = false, visitorAccepted = false;
+      if (rows.length || guestTabs.length || visitorTabs.length || this.hadTabs || !this.probed) {
+        const sendVisitors = visitorTabs.length > 0 && this.visitorSupport;
+        const reply = await request(this, 'sync', { tabs: rows, ...(guestTabs.length && {guestTabs}),
+          ...(sendVisitors && {visitorTabs}) }, controller);
         accepted = !!guestTabs.length && reply?.guestTabs === true;
+        this.visitorSupport = reply?.visitorTabs === true;
+        visitorAccepted = sendVisitors && this.visitorSupport;
+        // A pet upgrade may add support without reloading the extension.
+        // Recheck the live pages before sending the first new snapshot.
+        if (!sendVisitors && visitorTabs.length && this.visitorSupport) this.dirty = true;
         this.probed = true;
       }
       if (bridge !== this) return;
-      const hasTabs = !!rows.length || accepted;
+      const hasTabs = !!rows.length || accepted || visitorAccepted;
       if (this.hadTabs !== hasTabs) {
         this.hadTabs = hasTabs;
         await session.set({ hadTabs: this.hadTabs });
       }
       if (revision !== this.revision || bridge !== this) return;
       this.guestAccepted = accepted;
+      this.visitorAccepted = visitorAccepted;
       if (found.size !== this.sent.size || [...found].some(([id,row]) => this.sent.get(id)?.ticket !== row.ticket))
         this.listVersion = crypto.randomUUID();
       this.sent = found;
@@ -491,7 +503,7 @@ class Bridge {
       const targets = [...found.values()].map(row=>[row.source,row.target]);
       // Only fixed reason codes per site, never tab IDs, addresses or page fields.
       const excluded = this.guestOnly ? openSites.map(site=>[site,...new Set([...landing.values()].filter(item=>item.source===site).map(item=>item.reason||(item.blocked?'blocked':'route')))]) : [];
-      this.status({ ...(this.guestOnly && {guestOnly:true,excluded}), count: found.size, named, sources, targets, blocked, openSites, listVersion:this.listVersion, guestAccepted:accepted });
+      this.status({ ...(this.guestOnly && {guestOnly:true,excluded,visitorAccepted}), count: found.size, named, sources, targets, blocked, openSites, listVersion:this.listVersion, guestAccepted:accepted });
       if (hasTabs && !this.waiting) void this.wait();
     } catch {
       this.status({ error: true });
@@ -758,11 +770,11 @@ class Bridge {
     const guest = !command.ticket && command.guest === true;
     const current = () => bridge === this && this.sent.get(tab)?.binding === binding &&
       (command.backId === undefined || this.canGoBack(command.ticket,command.backId)) &&
-      (!guest || (this.guestCards && this.guestAccepted)) &&
+      (!guest || (original?.guest ? this.guestCards && this.guestAccepted : this.guestOnly && this.visitorAccepted)) &&
       (!command.ticket || (this.sent.get(tab)?.ticket === command.ticket &&
         (this.notes[tab]?.editId || '') === command.editId));
     if (!original || !current()) return false;
-    if (guest ? !original.guest || link !== undefined : original.link !== link || (original.guest && !command.ticket)) return false;
+    if (guest ? link !== undefined : original.link !== link || ((this.guestOnly || original.guest) && !command.ticket)) return false;
     try {
       // The desktop and popup both reject intervening group/project changes.
       if (!await this.verifyCard(tab,original,current,command.position) || !current()) return false;
@@ -789,7 +801,7 @@ class Bridge {
         const ok = await this.focus(command);
         if (bridge !== this) return;
         await request(this, 'ack', { id: command.id, ok }, controller);
-        const source = command.guest === true ? 'chatgpt' : route(command.link)?.source;
+        const source = command.guest === true ? this.sent.get(command.tab)?.source : route(command.link)?.source;
         if (bridge === this && this.allowed.has(source)) await session.set({ lastFocus:{ source,ok,at:Date.now() } });
         delay = 120;
       } else {
@@ -842,7 +854,8 @@ async function configure() {
   if (prefs.guestOnly === true) {
     // Immediately retire the desktop's previous snapshot before probing
     // any tab. On an offline pet the next ordinary sync retries this.
-    await request({client,port,token},'sync',{tabs:[]}).catch(()=>{});
+    const capabilities = await request({client,port,token},'sync',{tabs:[]}).catch(()=>null);
+    state.visitorSupport = capabilities?.visitorTabs === true;
   }
   bridge = new Bridge(port, token, state, prefs);
   bridge.refresh(0);
